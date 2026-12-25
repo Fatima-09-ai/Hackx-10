@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ t('error.title') }}</h1>
+<p class="lead">{{ message }}</p>
+<p><a class="button button-quiet" href="{{ url_for('main.home') }}">{{ t('error.home') }}</a></p>
+{% endblock %}

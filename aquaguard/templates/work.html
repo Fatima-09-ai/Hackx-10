@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import case_table with context %}
+{% block title %}{{ t('nav.work') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<h1>{{ t('nav.work') }}</h1>
+{% if user.role == 'ngo' %}
+  <p class="lead">{{ user.org }}{% if verified %} · verified{% endif %}</p>
+  {% if not verified %}<p class="warn">Your NGO is not verified yet. An admin must check your registration with the provincial charity authority before you can claim cases.</p>{% endif %}
+{% else %}
+  <p class="lead">Approve or reject new reports, merge duplicates, and check fixes that NGOs report. You cannot claim or fix cases yourself.</p>
+{% endif %}
+{% for title, rows in groups %}
+  <section>
+    <h2>{{ title }} <span class="muted">({{ rows|length }})</span></h2>
+    {{ case_table(rows, 'Nothing here right now.') }}
+  </section>
+{% endfor %}
+{% endblock %}

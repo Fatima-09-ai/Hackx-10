@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ t('report.title') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<h1>{{ t('report.title') }}</h1>
+<p class="lead">{{ t('report.lead') }}</p>
+
+<form method="post" enctype="multipart/form-data" class="form report-form" id="report-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <fieldset>
+    <legend>{{ t('report.what') }}</legend>
+    <div class="choice-row">
+      {% for k in ('leak', 'quality') %}
+      <label class="choice">
+        <input type="radio" name="kind" value="{{ k }}" {% if form.get('kind', 'leak') == k %}checked{% endif %}>
+        <span>{{ t('kind.' + k) }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>{{ t('report.where') }}</legend>
+    <p class="hint">{{ t('report.map_hint') }}</p>
+    <div id="pickmap" class="map map-pick"></div>
+    <div class="row">
+      <button type="button" class="button button-quiet" id="locate">{{ t('report.use_location') }}</button>
+      <label>{{ t('report.lat') }}<input name="latitude" id="latitude" inputmode="decimal" value="{{ form.get('latitude', '') }}" required></label>
+      <label>{{ t('report.lng') }}<input name="longitude" id="longitude" inputmode="decimal" value="{{ form.get('longitude', '') }}" required></label>
+    </div>
+    <label>{{ t('report.place') }}<input name="place" maxlength="80" value="{{ form.get('place', '') }}" required></label>
+  </fieldset>
+
+  <fieldset id="leak-fields" data-kind="leak">
+    <legend>{{ t('report.leak_section') }}</legend>
+    <p class="field-label">{{ t('report.spread') }}</p>
+    <div class="choice-row">
+      {% for n in ('1', '2', '3') %}
+      <label class="choice"><input type="radio" name="spread" value="{{ n }}" {% if form.get('spread', '1') == n %}checked{% endif %}><span>{{ t('spread.' + n) }}</span></label>
+      {% endfor %}
+    </div>
+    <label class="check"><input type="checkbox" name="blocked" value="1" {% if form.get('blocked') %}checked{% endif %}> {{ t('report.blocked') }}</label>
+  </fieldset>
+
+  <fieldset id="quality-fields" data-kind="quality">
+    <legend>{{ t('report.quality_section') }}</legend>
+    <label>{{ t('report.source_type') }}
+      <select name="source_type">
+        {% for s in ('well', 'hand_pump', 'tap', 'other') %}<option value="{{ s }}" {% if form.get('source_type') == s %}selected{% endif %}>{{ t('source.' + s) }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="field-label">{{ t('report.readings') }}</p>
+    <div class="row">
+      <label>{{ t('report.ph') }}<input name="ph" inputmode="decimal" value="{{ form.get('ph', '') }}"></label>
+      <label>{{ t('report.tds') }}<input name="tds" inputmode="decimal" value="{{ form.get('tds', '') }}"></label>
+      <label>{{ t('report.turbidity') }}<input name="turbidity" inputmode="decimal" value="{{ form.get('turbidity', '') }}"></label>
+    </div>
+    <label>{{ t('report.field_test') }}
+      <select name="field_test">
+        {% for f in ('none', 'bacteria', 'arsenic', 'fluoride') %}<option value="{{ f }}" {% if form.get('field_test') == f %}selected{% endif %}>{{ t('field.' + f) }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="callout">{{ t('case.lab_note') }}</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>{{ t('report.photo') }}</legend>
+    <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
+    <p class="hint" data-kind="leak">{{ t('report.photo_leak_hint') }}</p>
+    <p class="hint" data-kind="quality">{{ t('report.photo_quality_hint') }}</p>
+    <label>{{ t('report.description') }}<textarea name="description" maxlength="500" rows="3">{{ form.get('description', '') }}</textarea></label>
+  </fieldset>
+
+  <p class="note">{{ t('report.privacy') }}</p>
+  <button class="button">{{ t('report.submit') }}</button>
+</form>
+{% endblock %}

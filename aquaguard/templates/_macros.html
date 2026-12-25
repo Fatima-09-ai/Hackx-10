@@ -1,0 +1,34 @@
+{% macro level_badge(r) -%}
+  <span class="badge level-{{ r.level }}">{{ t('level.' + r.level) }}</span>
+{%- endmacro %}
+
+{% macro status_badge(r) -%}
+  <span class="badge status-{{ r.status }}">{{ t('status.' + r.status) }}</span>
+{%- endmacro %}
+
+{% macro case_table(rows, empty) -%}
+  {% if rows %}
+  <div class="table-wrap">
+  <table class="cases">
+    <thead><tr>
+      <th>{{ t('home.code') }}</th><th>{{ t('home.kind') }}</th><th>{{ t('home.place') }}</th>
+      <th>{{ t('home.level') }}</th><th>{{ t('home.status') }}</th><th>{{ t('home.reported') }}</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="{{ url_for('main.detail', code=r.code) }}" class="code">{{ r.code }}</a></td>
+        <td>{{ t('kind.' + r.kind) }}</td>
+        <td>{{ r.place }}</td>
+        <td>{{ level_badge(r) }}</td>
+        <td>{{ status_badge(r) }}</td>
+        <td class="nowrap">{{ r.created|day }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+    <p class="empty">{{ empty }}</p>
+  {% endif %}
+{%- endmacro %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ t('track.title') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<h1>{{ t('track.title') }}</h1>
+<p class="lead">{{ t('track.lead') }}</p>
+<form method="get" class="form narrow">
+  <label>{{ t('track.code') }}<input name="code" value="{{ code }}" placeholder="AG-3F9A1C" required autocapitalize="characters" dir="ltr"></label>
+  <button class="button">{{ t('track.go') }}</button>
+</form>
+{% endblock %}

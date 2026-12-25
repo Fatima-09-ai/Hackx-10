@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+.pytest_cache/
+instance/
+model.joblib
+dataset/water/*
+dataset/no_water/*
+!dataset/water/.keep
+!dataset/no_water/.keep

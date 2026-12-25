@@ -5,10 +5,15 @@ inside one transaction, and copies every existing row: nothing is deleted. A new
 database is created at version 1 and then upgraded the same way, so the upgrade
 path is exercised by every test run.
 """
+import os
 import sqlite3
 from datetime import datetime
 
 from flask import current_app, g
+
+# WAL lets the background AI workflow write while pages are being served. Network disks
+# (PythonAnywhere) lack the shared memory WAL needs: set AQUAGUARD_SQLITE_JOURNAL=DELETE there.
+JOURNAL_MODES = {"WAL", "DELETE", "TRUNCATE", "PERSIST"}
 
 # ---------------------------------------------------------------- version 1
 SCHEMA_V1 = """
@@ -349,8 +354,8 @@ def init_db(path):
     con = connect(path)
     con.isolation_level = None          # explicit transactions in migrations
     try:
-        # WAL lets the background AI workflow write while pages are being served.
-        con.execute("PRAGMA journal_mode=WAL")
+        mode = os.environ.get("AQUAGUARD_SQLITE_JOURNAL", "WAL").upper()
+        con.execute(f"PRAGMA journal_mode={mode if mode in JOURNAL_MODES else 'WAL'}")
         con.executescript(SCHEMA_V1)
         for key, value in DEFAULTS.items():
             con.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)", (key, value))

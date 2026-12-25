@@ -88,36 +88,40 @@ Use two browser windows (one private) so you can be the public in one and staff 
 
 The app is split across two free hosts:
 
-- **Backend, Hugging Face Space** (`Dockerfile`): the Flask app under gunicorn in a Docker Space.
-  The demo data is seeded each time the container starts, never baked into the image, because
-  anyone can pull a public Space's image.
+- **Backend, PythonAnywhere** (`pythonanywhere_app.py`): the Flask app with its SQLite database
+  and photos on one always-on server, so data is kept.
 - **Frontend, Vercel** (`vercel.json`): serves `aquaguard/static` (CSS, JS, fonts, map files, demo
   photos) from Vercel's CDN and forwards every other request to the backend. Visitors use the
-  Vercel address; sign-in, forms and uploads work as they do locally. `.vercelignore` uploads only
-  the static folder, so the database and keys never reach Vercel.
+  Vercel address. `.vercelignore` uploads only the static folder, so the database and keys
+  never reach Vercel.
 
 Steps:
 
-1. On huggingface.co create a **Space**: SDK **Docker**, blank template, free CPU, public.
-2. In the Space's **Settings > Variables and secrets**, add the secret `AQUAGUARD_DEMO_PASSWORD`
-   (one password for every demo account) and, optionally, `ANTHROPIC_API_KEY`.
-3. Push this code to the Space. The Space's `README.md` must start with this header:
+1. Sign up for a free **Beginner** account on pythonanywhere.com and open a **Bash console**:
 
-       ---
-       title: AquaGuard Pakistan
-       sdk: docker
-       app_port: 7860
-       ---
+       git clone -b deploy https://github.com/Fatima-09-ai/Hackx-10.git
+       cd Hackx-10
+       python3.12 pythonanywhere_app.py
 
-4. Put the Space's address (`https://<user>-<space>.hf.space`) in the `rewrites` destination in
-   `vercel.json`, then from this folder run `npx vercel login` and `npx vercel deploy --prod`.
+   This installs the packages, seeds the demo (passwords are printed and saved in
+   `instance/demo_accounts.txt`) and prints three lines for the WSGI file.
+2. **Web** tab: Add a new web app > Manual configuration > Python 3.12. Open the WSGI
+   configuration file, replace its contents with the three printed lines, save, and Reload.
+3. Put `https://<username>.pythonanywhere.com` in the `rewrites` in `vercel.json`, then run
+   `npx vercel login` once and `python deploy_vercel.py`.
 
-Online settings, all off unless set: `AQUAGUARD_PROXY_HOPS` (proxies in front: 2 for Vercel plus
-the host's own), `AQUAGUARD_SECURE_COOKIES`, `AQUAGUARD_FRESH_SESSIONS` and `AQUAGUARD_DEMO_PASSWORD`.
+To update the backend: `git pull` in `~/Hackx-10`, then Reload. Free web apps must be renewed
+every three months on the Web tab.
 
-Free-plan limits: the Space sleeps after 48 idle hours, and every restart brings back the clean
-demo data (about a minute to start), so new reports, accounts and photos are lost and everyone is
-signed out. `render.yaml` sets up the same backend on Render instead, which may ask for a card.
+Online settings, all off unless set: `AQUAGUARD_PUBLIC_HOST` (the address visitors use),
+`AQUAGUARD_SECURE_COOKIES`, `AQUAGUARD_AGENT_SYNC` (no background threads), `AQUAGUARD_SQLITE_JOURNAL`
+(`DELETE` on network disks), `AQUAGUARD_MAX_UPLOAD_MB` (browsers shrink bigger photos first),
+`AQUAGUARD_PROXY_HOPS`, `AQUAGUARD_FRESH_SESSIONS` and `AQUAGUARD_DEMO_PASSWORD`.
+
+Limits: PythonAnywhere's free plan can only reach approved websites, so the local AI engine is
+used; one worker serves one request at a time; all visitors arrive through Vercel, so rate limits
+are shared between them. `deploy_vercel.py backend`, `Dockerfile` and `render.yaml` set up the
+backend on Vercel, Hugging Face or Render instead (see each file for its limits).
 
 ## The AI and how to turn on Claude
 

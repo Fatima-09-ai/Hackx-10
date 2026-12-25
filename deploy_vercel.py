@@ -1,17 +1,17 @@
-"""Deploy the online demo to Vercel's free Hobby plan (no card) as two projects:
+"""Deploy the online demo to Vercel's free Hobby plan (no card):
 
-    python deploy_vercel.py            both, backend first
-    python deploy_vercel.py backend
-    python deploy_vercel.py frontend
+    python deploy_vercel.py            the frontend
+    python deploy_vercel.py backend    the Vercel-only backend (see below)
 
-backend   aquaguard-pakistan-api: the Flask app as one Python function (backend/ plus aquaguard/),
-          built in build/backend with a freshly seeded demo database. The new demo passwords
-          go to instance/online_demo_accounts.txt and are never printed.
 frontend  aquaguard-pakistan: this folder's vercel.json. Vercel serves aquaguard/static and
-          forwards every other request to the backend.
+          forwards every other request to the backend on PythonAnywhere (pythonanywhere_app.py).
+backend   aquaguard-pakistan-api: the Flask app as a Vercel Python function, built in
+          build/backend with a freshly seeded demo database (passwords go to
+          instance/online_demo_accounts.txt, never printed). Not used by default: Vercel runs
+          several copies, each with its own database, so one account's changes can be
+          invisible to another. Point vercel.json at it only for a browse-only demo.
 
-Run `npx vercel login` once first. Vercel keeps no data between runs of the function: each
-copy starts from the seeded demo and loses its changes when Vercel stops it.
+Run `npx vercel login` once first.
 """
 import os
 import shutil
@@ -60,6 +60,6 @@ def frontend():
 
 
 if __name__ == "__main__":
-    which = sys.argv[1:] or ["backend", "frontend"]
+    which = sys.argv[1:] or ["frontend"]
     for name in which:
         {"backend": backend, "frontend": frontend}[name]()

@@ -370,3 +370,13 @@ def test_upload_limit_setting_reaches_server_and_page(tmp_path, monkeypatch):
     resp = client.post("/api/suggest", data={"csrf": "x", "photo": (io.BytesIO(b"0" * 5_000_000), "big.jpg")},
                        content_type="multipart/form-data")
     assert resp.status_code == 413 and b"4.5 MB" in resp.data
+
+
+def test_journal_mode_setting_for_network_disks(tmp_path, monkeypatch):
+    import sqlite3
+    from aquaguard import create_app
+    monkeypatch.setenv("AQUAGUARD_SQLITE_JOURNAL", "DELETE")
+    create_app(tmp_path)
+    con = sqlite3.connect(tmp_path / "aquaguard.db")
+    assert con.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    con.close()

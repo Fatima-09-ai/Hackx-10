@@ -1,15 +1,22 @@
-# AquaGuard Pakistan (prototype)
+# AquaGuard Pakistan
 
-AI-assisted water problem reporting, risk screening and NGO action.
+**Report. Donate. Volunteer. Transform.**
 
-Members of the public report a **leak or standing water** (photo + map pin) or a
-**water source** such as a well or hand pump (pH, TDS, turbidity, field test).
-AquaGuard screens each report, a reviewer approves it, a verified NGO claims and
-fixes it, a reviewer checks the fix, and the community confirms 30 days later
-that the repair still works.
+An agentic, AI-assisted environmental welfare platform that connects citizens, NGOs,
+donors, volunteers and government authorities. Water stays the flagship use case
+(from the LUMS HackX Spades proposal); the same workflow now covers garbage,
+sanitation, blocked drainage, community cleanups and tree plantation.
 
-The full design is in the project documentation (requirements, architecture,
-case lifecycle, rules, data model, tests, risks).
+- **Citizens** report a problem in four steps (photo, description, location, submit).
+  AI suggests the category; the water-quality rules and their safety limits are unchanged.
+- **The AquaGuard agent** analyses each report, screens severity and duplicates, suggests who
+  should act (government authority or NGO), writes a case PDF, ranks verified NGOs, offers the
+  case to one NGO at a time and drafts campaigns. Every step's real status is stored and shown.
+- **People decide**: a reviewer approves every report and route; NGOs accept or decline offers and
+  approve their campaign text; a reviewer or admin approves campaigns before they go public;
+  a reviewer verifies every resolution.
+- **The public feed** shows reviewed citizen posts and approved NGO campaigns, with simulated
+  donations, volunteer registration, likes, comments, shares and saves.
 
 ## Run it
 
@@ -31,103 +38,131 @@ Needs Python 3.10 or newer. In this folder:
     python seed.py
     python run.py
 
-Open http://127.0.0.1:5000.
+Open http://127.0.0.1:5000. The street map background needs internet; everything else works offline.
 
-`seed.py` creates demo accounts and **made-up** sample reports in Lahore and
-Tharparkar. It prints the usernames and random passwords and saves them in
-`instance/demo_accounts.txt`. Do not share the `instance` folder.
-`python seed.py --reset` deletes everything and starts again.
+`python seed.py` only **adds** what is missing and never deletes data. It upgrades an older
+database in place (every row is kept). `python seed.py --reset` deletes everything and builds a
+clean demo. Demo usernames and random passwords are printed and saved in
+`instance/demo_accounts.txt` (do not share the `instance` folder).
 
-The street map background needs internet. Without it the pins and lists still work.
+### Demo accounts (all fictional)
 
-## Demo walkthrough (about 5 minutes)
+| Username | Role | Use it to |
+| --- | --- | --- |
+| `citizen` | Citizen (Ayesha) | Donate, volunteer, comment, see My Impact and badges |
+| `reviewer` | Reviewer | Review AI-analysed reports, approve campaigns, verify resolutions |
+| `admin` | Admin | Dashboard, NGO verification and matching profiles, accounts, audit log |
+| `ngo_karachi` | Verified NGO (demo) | Has an AI-matched offer waiting (AG-KHI002) |
+| `ngo_green`, `ngo_thar`, `ngo_lahore`, `ngo_trees` | Verified NGOs | Manage live campaigns and volunteers |
+| `ngo_new` | Unverified NGO | Shows what verification blocks |
+| `authority_lhr` | Government office (demo) | Works a government-route case (AG-LHR010) |
 
-Use two browser windows, one private, so you can be the public in one and staff in the other.
+## Recommended hackathon demo (about 8 minutes)
 
-1. **Map** (`/`): sample cases, filters, rounded public pins. Say clearly that the data is made up.
-2. **Report** (`/report`): send a leak with any street photo. Note the code you get.
-   Send a second leak a few metres away: it is flagged as a possible duplicate.
-3. **Reviewer** (`reviewer`): open *My work*, open the new report. See the reasons,
-   photo clues and the duplicate suggestion. Merge the duplicate, then approve the
-   other with a cause and choose whether the face-blurred photo is public.
-4. **NGO** (`ngo_lahore`): claim the case with an estimate and plan. The case page now
-   shows the NGO's verified registration, payment channel and simulated pledges.
-   Report the fix with an after photo and the money spent.
-5. **Reviewer again**: check and confirm the fix (or send it back). The NGO cannot confirm its own work.
-6. **Follow-up**: `AG-LHR005` was confirmed 40 days ago, so anyone can vote "still working"
-   or "problem returned". Three "problem returned" votes reopen the case.
-   (Admins can shorten the delay under *Admin > Follow-up settings* for a live demo.)
-7. **Admin** (`admin`): verify the unverified NGO (`ngo_new`), create accounts, and show the
-   audit log with its chain check.
-8. Switch the language to **اردو** or **سنڌي** in the header.
+Use two browser windows (one private) so you can be the public in one and staff in the other.
 
-## Train the photo model
+1. **Feed** (`/`): the Instagram-style home. Point out the verified badges, funding and volunteer
+   bars, category stories, For You / Nearby / Following. Say clearly that NGOs and payments are fictional.
+2. **Campaign page**: open "Cleaner streets for Lahore". Show About (plan, budget, timeline, roles),
+   Updates and Impact tabs.
+3. **Citizen** (`citizen`): donate Rs 500 (simulated, labelled), register as a volunteer, open
+   **My Impact** to see the donation, upcoming activity and badges.
+4. **Report** (`/report`): type "garbage dumped near the school, we need bins" and watch the AI
+   suggest the category; submit with any photo. The case page shows the agent's real step-by-step progress.
+5. **Reviewer** (`reviewer`): open the new report (or `AG-LHR009`). Show the AI analysis (predictions
+   labelled apart from facts), missing information, duplicates, the case PDF and the suggested route.
+   Approve with the **NGO** route for the bins report: the agent ranks NGOs (40/30/20/10) and offers it.
+   Approve a pipe leak with the **government** route: no fundraiser is created.
+6. **NGO** (`ngo_karachi`): open the NGO portal, see the match score and explanation, download the PDF,
+   accept with a plan, budget, target and volunteer roles. The agent drafts the campaign from those
+   facts only; edit and submit it. (Decline instead to show the offer moving to the next NGO.)
+7. **Reviewer or admin**: approve the campaign; the NGO publishes it and it appears in the feed.
+8. **NGO**: approve volunteers, mark attendance, post an update or receipt, mark work started and
+   submit the resolution with an after photo. **Reviewer** verifies it; the campaign closes.
+9. **Admin** (`admin`): dashboard statistics, campaign approval, government routing, funding and
+   volunteer monitoring, NGO verification, PDFs, and the tamper-evident audit log.
+10. Switch to **اردو** or **سنڌي**: the whole public app turns right-to-left.
 
-1. Put photos in `dataset/water` and `dataset/no_water`. Aim for 150+ in each, from many
-   different streets. Take the dry photos in the same kinds of places, light and angles as
-   the wet ones. Use only photos you took or have permission to use.
-2. Run `python train_model.py`. It prints precision and recall on the 25% of photos it
-   did not train on, and saves `model.joblib` and `model_card.json`.
-3. Restart the app. New leak photos now get a model result, and reviewers see the scores.
+## The AI and how to turn on Claude
 
-The model is a random forest on colour, edge and brightness features: simple, fast and
-explainable. It only detects visible water; it cannot tell a leak from rain, so the
-reviewer records the cause. A pretrained image network is the natural next step.
-Only load a `model.joblib` you trained yourself (joblib files can run code).
+By default everything runs locally and offline: a keyword classifier (English, Roman Urdu, Urdu)
+and simple photo cues for the category, the trained visible-water model if present, the published
+priority and water-quality rules, a routing rule base, and factual campaign templates.
 
-## Measure agreement with an expert
+To use Claude for photo/description analysis and campaign wording, set an API key before starting:
 
-Ask a water-quality expert to categorise sample readings without seeing AquaGuard's
-answer, fill a CSV like `data/expert_review_template.csv`, then:
+    set ANTHROPIC_API_KEY=...      (Windows)       export ANTHROPIC_API_KEY=...   (Linux/macOS)
+    python run.py
 
-    python evaluate_risk.py data/your_file.csv
+Set `AQUAGUARD_AI=local` to force the local engine. Claude only sees the face-blurred photo with
+location data removed. Its text is filtered so it never claims water is safe, campaign drafts that
+add numbers not in the NGO's facts are rejected, and any error falls back to the local engine.
 
-## Run the tests
+Train the visible-water photo model as before: put photos in `dataset/water` and `dataset/no_water`
+(150+ each) and run `python train_model.py`.
+
+## Case lifecycle
+
+- **NGO route:** Reported → AI analysed → Human reviewed → NGO matched → NGO accepted → Campaign
+  approved → Fundraising & volunteers → In progress → Resolution submitted → Resolution verified.
+- **Government route:** Reported → AI analysed → Human reviewed → Authority assigned → In progress →
+  Resolution submitted → Resolution verified.
+- **Open route** (the original flow): approved cases any verified NGO can claim; also used when no
+  NGO is eligible.
+
+Reaching a funding target never resolves a case: only verified evidence does. Three "problem
+returned" votes after the follow-up period still reopen a verified case.
+
+## Tests
 
     python -m pytest -q
 
-54 tests cover the rule boundaries, the never-"safe" rule in every language, the full
-case workflow, role permissions, privacy (rounded pins, private photos, GPS removal),
-duplicates, the audit chain, CSRF and sign-in limits.
+74 tests cover the original rules, privacy, security and workflow, plus the database upgrade
+keeping every row, the agent steps and PDF, smart routing, the matching formula, the full NGO and
+government lifecycles, campaign approval, donation validation and idempotency, volunteer
+overbooking and qualified-only roles, the feed and reactions, sign-up, and the Claude fallbacks.
 
 ## Files
 
 | Path | Contents |
 | --- | --- |
-| `run.py` | Starts the web server (local only) |
-| `seed.py` | Demo accounts and made-up sample data |
-| `train_model.py` | Trains and scores the visible-water model |
-| `evaluate_risk.py` | Compares risk categories with an expert's |
-| `aquaguard/__init__.py` | App factory, request security, language |
-| `aquaguard/views.py` | All pages and the case workflow |
-| `aquaguard/db.py` | Schema and database helpers |
-| `aquaguard/security.py` | Roles, CSRF, rate limits, audit chain |
-| `aquaguard/risk.py` | Water limits and leak priority score |
-| `aquaguard/vision.py` | Photo cleaning, clues, face blurring, water model |
-| `aquaguard/i18n.py` | English, Urdu and Sindhi interface text |
-| `aquaguard/templates/`, `aquaguard/static/` | Pages, styles, map script, Leaflet 1.9.4 |
+| `run.py`, `seed.py` | Start the server; demo data (add-only, or `--reset`) |
+| `aquaguard/views.py` | Reporting, case pages, review, claim, start, fix, verify, sign-in |
+| `aquaguard/social.py` | Feed, explore, campaigns, donations, volunteering, reactions, profiles, My Impact |
+| `aquaguard/portal.py` | NGO portal, offers, campaign editor and approval, PDFs, admin dashboard |
+| `aquaguard/agent.py` | The stateful AI workflow and its stored step progress |
+| `aquaguard/ai.py` | Local analysis, optional Claude, routing and campaign drafting |
+| `aquaguard/matching.py` | NGO ranking (expertise 40%, coverage 30%, availability 20%, performance 10%) |
+| `aquaguard/pdfgen.py` | Case report PDFs |
+| `aquaguard/categories.py` | Categories, feed groups, authorities, volunteer roles, keywords |
+| `aquaguard/risk.py` | Water limits, leak score and the general priority score |
+| `aquaguard/db.py` | Schema and the numbered, data-preserving migrations |
+| `aquaguard/i18n.py`, `i18n_extra.py` | English, Urdu and Sindhi text |
+| `aquaguard/static/demo/` | Openly licensed demo photos with `CREDITS.json` (shown at `/credits`) |
 | `tests/` | Automated tests |
 
 ## Safety limit
 
-pH, TDS and turbidity cannot show that water is fit to drink: they do not detect
-bacteria, arsenic or fluoride. AquaGuard never labels a source "safe". The best a source
-can get is "No flag, lab test still needed".
+pH, TDS and turbidity cannot show that water is fit to drink: they do not detect bacteria, arsenic
+or fluoride. AquaGuard never labels a source "safe" (tested in every language, and Claude's text is
+filtered). The best a source can get is "No flag, lab test still needed".
 
 ## Limits and open questions
 
-- Reference limits (pH 6.5 to 8.5, TDS 1,000 mg/L, turbidity 5 NTU) follow Pakistan's 2010
-  national drinking-water standards and must be checked against the official copy. The
-  medium/high boundaries are a project choice that needs an expert's review.
-- Urdu and Sindhi text is a draft and needs native-speaker review.
-- Face blurring uses OpenCV's frontal-face detector; it misses side-on or small faces, so
-  reviewers still check every photo before making it public.
-- Follow-up votes are limited to one per browser; someone clearing cookies can vote again.
-- Rate limits are kept in memory and reset when the server restarts.
-- The audit chain detects edited or deleted older entries, but not deletion of only the
-  newest entries, or forgery by someone holding both the database and the secret key.
-- Not built yet: SMS and voice reporting, offline entry, live NGO onboarding, authority
-  integration. No real payments: donors pay through the NGO's own channel.
-- It runs on your own computer only. Going online needs HTTPS, a production server
-  (for example Waitress or Gunicorn behind a reverse proxy) and a security review.
-- Legal advice is needed before launch, including whether listing NGO appeals counts as fundraising.
+- **Demo payments only.** No money moves and no card data is collected. Real donations must go
+  through each verified NGO's official channel; get legal advice on whether listing appeals counts
+  as fundraising before any launch.
+- **Fictional organisations.** All NGOs and the authority account are invented. Suggested authority
+  types (e.g. WASA) are suggestions for a reviewer; nothing is sent to any government office.
+- **Demo photos** are Wikimedia Commons images used for illustration; they were not taken at those
+  projects. Replace them with the NGO's own photos for real use.
+- The local AI is simple and explainable, not a deep model; the photo cues are weak. Claude improves
+  analysis but still needs human review. The visible-water model is untrained until you add photos.
+- Water limits (pH 6.5–8.5, TDS 1,000 mg/L, turbidity 5 NTU) must be checked against the official
+  2010 NSDWQ copy, and the medium/high boundaries need an expert's review.
+- Urdu and Sindhi text is a draft for native-speaker review. Staff and NGO portals are English only.
+  The case PDF prints Urdu or Sindhi descriptions as a note pointing to the case page.
+- Offers have no time limit yet; an admin can reassign by changing the NGO's availability.
+- Follow-up votes are one per browser; rate limits are in memory and reset on restart.
+- It runs on your own computer only. Going online needs HTTPS, a production server, a background
+  job queue instead of threads, and a security review.

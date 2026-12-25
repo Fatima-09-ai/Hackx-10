@@ -84,31 +84,40 @@ Use two browser windows (one private) so you can be the public in one and staff 
    volunteer monitoring, NGO verification, PDFs, and the tamper-evident audit log.
 10. Switch to **اردو** or **سنڌي**: the whole public app turns right-to-left.
 
-## Put it online (Vercel + Render)
+## Put it online (free, no card)
 
-The app is split across two hosts:
+The app is split across two free hosts:
 
-- **Backend, Render** (`render.yaml`): the Flask app with gunicorn, on the free plan. The build
-  installs the requirements and seeds the demo data.
+- **Backend, Hugging Face Space** (`Dockerfile`): the Flask app under gunicorn in a Docker Space.
+  The demo data is seeded each time the container starts, never baked into the image, because
+  anyone can pull a public Space's image.
 - **Frontend, Vercel** (`vercel.json`): serves `aquaguard/static` (CSS, JS, fonts, map files, demo
-  photos) from Vercel's CDN and forwards every other request to the Render backend. Visitors use the
+  photos) from Vercel's CDN and forwards every other request to the backend. Visitors use the
   Vercel address; sign-in, forms and uploads work as they do locally. `.vercelignore` uploads only
   the static folder, so the database and keys never reach Vercel.
 
 Steps:
 
-1. On Render choose **New > Blueprint**, pick this repository, and enter a demo password
-   (`AQUAGUARD_DEMO_PASSWORD`, used by every demo account) and optionally `ANTHROPIC_API_KEY`.
-2. If Render's address is not `https://aquaguard-pakistan-api.onrender.com`, put the real one in
-   the `rewrites` destination in `vercel.json`.
-3. From this folder: `npx vercel login`, then `npx vercel deploy --prod`.
+1. On huggingface.co create a **Space**: SDK **Docker**, blank template, free CPU, public.
+2. In the Space's **Settings > Variables and secrets**, add the secret `AQUAGUARD_DEMO_PASSWORD`
+   (one password for every demo account) and, optionally, `ANTHROPIC_API_KEY`.
+3. Push this code to the Space. The Space's `README.md` must start with this header:
 
-Online settings, all off unless set: `AQUAGUARD_PROXY_HOPS` (proxies in front, 2 for Vercel +
-Render), `AQUAGUARD_SECURE_COOKIES`, `AQUAGUARD_FRESH_SESSIONS` and `AQUAGUARD_DEMO_PASSWORD`.
+       ---
+       title: AquaGuard Pakistan
+       sdk: docker
+       app_port: 7860
+       ---
 
-Free-plan limits: the backend sleeps after 15 idle minutes (the first visit then waits about a
-minute), and every restart brings back the seeded demo data, so new reports, accounts and photos
-are lost and everyone is signed out. A paid Render instance with a disk keeps data.
+4. Put the Space's address (`https://<user>-<space>.hf.space`) in the `rewrites` destination in
+   `vercel.json`, then from this folder run `npx vercel login` and `npx vercel deploy --prod`.
+
+Online settings, all off unless set: `AQUAGUARD_PROXY_HOPS` (proxies in front: 2 for Vercel plus
+the host's own), `AQUAGUARD_SECURE_COOKIES`, `AQUAGUARD_FRESH_SESSIONS` and `AQUAGUARD_DEMO_PASSWORD`.
+
+Free-plan limits: the Space sleeps after 48 idle hours, and every restart brings back the clean
+demo data (about a minute to start), so new reports, accounts and photos are lost and everyone is
+signed out. `render.yaml` sets up the same backend on Render instead, which may ask for a card.
 
 ## The AI and how to turn on Claude
 

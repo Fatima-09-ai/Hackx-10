@@ -1,0 +1,11 @@
+.git
+venv
+.venv
+instance
+dist
+.vercel
+__pycache__
+.pytest_cache
+model.joblib
+.env
+*.env

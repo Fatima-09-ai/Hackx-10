@@ -9,7 +9,9 @@ In a PythonAnywhere Bash console:
 That installs the packages, seeds the demo data (demo passwords are printed and saved in
 instance/demo_accounts.txt) and prints the three lines for the web app's WSGI file, which
 imports `application` from here. The Vercel frontend (vercel.json) forwards to this app.
-To update later: `git pull` in the Hackx-10 folder, then Reload on the Web tab.
+To update later: `git pull` in the Hackx-10 folder, then Reload on the Web tab (the database is
+upgraded on start, after a backup in instance/backups). New demo data, add-only:
+`python3.12 pythonanywhere_app.py seed`.
 """
 import os
 import sys
@@ -49,8 +51,14 @@ Backend address: https://{getpass.getuser()}.pythonanywhere.com
 ------------------------------------------------------------------""")
 
 
+def seed():
+    """Add any missing demo data (add-only) with this host's settings (no WAL journal)."""
+    import subprocess
+    subprocess.run([sys.executable, "seed.py"], cwd=HERE, check=True)
+
+
 if __name__ == "__main__":
-    setup()
+    seed() if sys.argv[1:] == ["seed"] else setup()
 else:
     sys.path.insert(0, str(HERE))
     from aquaguard import create_app

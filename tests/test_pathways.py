@@ -124,6 +124,13 @@ def test_citizen_led_pathway_without_any_ngo_or_admin(app):
     post(login(app.test_client(), "sana"), f"/c/{cc}/volunteer", role=str(roles["cleanup"]), safety="1")
     assert stage_map(app, code)["resources_gathered"]
     assert q(app, "SELECT 1 FROM audit WHERE code=? AND action='resources_gathered'", code)
+    mine = org.get(f"/c/{cc}").get_data(as_text=True)                    # the organiser sees who joined
+    assert "Bilal" in mine and "Sana" in mine and "From my shop" in mine
+    assert "Bilal" not in app.test_client().get(f"/c/{cc}").get_data(as_text=True)
+    signup = q(app, "SELECT id FROM volunteer_signups WHERE campaign_id=? ORDER BY id", camp["id"])[0]["id"]
+    resp = post(org, f"/ngo/signup/{signup}", action="approve", next=f"/c/{cc}#helpers")
+    assert resp.status_code == 302 and resp.headers["Location"].endswith(f"/c/{cc}#helpers")
+    assert post(bilal, f"/ngo/signup/{signup}", action="attended").status_code == 403
 
     assert post(bilal, f"/r/{code}/start").status_code == 403                 # only the organiser
     post(org, f"/r/{code}/start", note="Saturday 9am")

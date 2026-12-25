@@ -158,6 +158,23 @@
       <li><span class="grow"><strong>{{ t('role_v.' + r_.row.role) }}</strong><small>{{ t('role_v.' + r_.row.role + '_d') }}{% if r_.row.qualified_only %} · {{ t('volunteer.qualified_only') }}{% endif %}</small></span><span class="role-left">{{ t('volunteer.left', n=r_.left, total=r_.row.slots) }}</span></li>
       {% endfor %}
     </ul>
+    {% if helpers %}
+    <h3 id="helpers">{{ t('campaign.volunteers') }} ({{ helpers|length }})</h3>
+    <ul class="list">
+      {% for s in helpers %}
+      <li><span class="grow"><strong>{{ s.display_name or s.username }}</strong><small>{{ t('role_v.' + s.role) }} · {{ t('vstatus.' + s.status) }}{% if s.qualification %} · {{ s.qualification }}{% endif %}</small></span>
+        {% if s.status in ('applied', 'approved') %}
+        <form method="post" action="{{ url_for('main.signup_decision', sid=s.id) }}" class="row-gap">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.path }}#helpers">
+          {% if s.status == 'applied' %}<button class="btn btn-sm btn-soft" name="action" value="approve">Approve</button>{% endif %}
+          {% if s.status == 'approved' %}<button class="btn btn-sm btn-soft" name="action" value="attended">Attended</button>{% endif %}
+          <button class="btn btn-sm btn-quiet" name="action" value="decline">Decline</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if c.eligibility %}<h3>{{ t('volunteer.eligibility') }}</h3><p dir="auto">{{ c.eligibility }}</p>{% endif %}
     {% if c.safety %}<h3>{{ t('volunteer.safety') }}</h3><p dir="auto">{{ c.safety }}</p>{% endif %}
   </section>

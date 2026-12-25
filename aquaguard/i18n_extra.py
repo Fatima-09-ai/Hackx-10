@@ -325,7 +325,7 @@ T_EXTRA = {
     "volunteer.registered": _("You are registered as {role}.", "آپ بطور {role} رجسٹرڈ ہیں۔", "توهان {role} طور رجسٽر ٿيل آهيو."),
     "volunteer.status": _("Status: {status}", "حیثیت: {status}", "حيثيت: {status}"),
     "volunteer.cancel": _("Cancel my registration", "میری رجسٹریشن منسوخ کریں", "منهنجي رجسٽريشن منسوخ ڪريو"),
-    "vstatus.applied": _("waiting for NGO approval", "این جی او کی منظوری کا انتظار", "اين جي او جي منظوري جو انتظار"),
+    "vstatus.applied": _("waiting for the organiser's approval", "منتظم کی منظوری کا انتظار", "منتظم جي منظوري جو انتظار"),
     "vstatus.approved": _("approved", "منظور", "منظور"),
     "vstatus.declined": _("declined", "نامنظور", "نامنظور"),
     "vstatus.attended": _("attended", "شریک ہوئے", "شريڪ ٿيا"),

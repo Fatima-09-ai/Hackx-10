@@ -402,8 +402,12 @@ def campaign(code):
     pledges = db.execute("SELECT p.*, u.display_name, u.username FROM supply_pledges p JOIN users u ON u.id=p.user_id "
                          "WHERE p.campaign_id=? AND p.status!='cancelled' ORDER BY p.id", (c["id"],)).fetchall() \
         if organiser or is_staff() else []
+    helpers = db.execute("SELECT s.*, r.role, u.display_name, u.username FROM volunteer_signups s "
+                         "JOIN volunteer_roles r ON r.id=s.role_id JOIN users u ON u.id=s.user_id "
+                         "WHERE s.campaign_id=? AND s.status IN ('applied','approved','attended') ORDER BY s.id",
+                         (c["id"],)).fetchall() if organiser else []
     return render_template(
-        "campaign.html", c=c, card=card, tab=tab, report=report, updates=updates,
+        "campaign.html", c=c, card=card, tab=tab, report=report, updates=updates, helpers=helpers,
         budget=json.loads(c["budget"] or "[]"), timeline=json.loads(c["timeline"] or "[]"),
         roles=roles_for(c["id"]), mine=mine, comments=comments_for("campaign", c["id"]),
         followed=followed_ids(), event_open=event_open(c), spent=spent, gap=campaign_gap(c),

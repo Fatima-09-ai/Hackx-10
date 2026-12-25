@@ -1,13 +1,19 @@
-"""AquaGuard Pakistan: AI-assisted water problem reporting, risk screening and NGO action."""
+"""AquaGuard Pakistan: Report. Donate. Volunteer. Transform.
+
+An agentic, AI-assisted environmental welfare platform connecting citizens, NGOs,
+donors, volunteers and government authorities. Water is the flagship use case.
+"""
+import os
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, g, render_template, session
+from flask import Flask, g, render_template, request, session
 from werkzeug.security import generate_password_hash
 
 from . import db as dbm
 from . import security
+from .categories import CATEGORIES, GROUP_ICONS, group_of
 from .i18n import DEFAULT, LANGS, translate
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,9 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def create_app(data_dir=None):
     app = Flask(__name__)
-    data = Path(data_dir or ROOT / "instance")
+    data = Path(data_dir or os.environ.get("AQUAGUARD_DATA") or ROOT / "instance")
     uploads = data / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
+    (data / "reports").mkdir(exist_ok=True)
 
     keyfile = data / "secret.key"
     if not keyfile.exists():
@@ -29,12 +36,16 @@ def create_app(data_dir=None):
 
     app.config.update(
         SECRET_KEY=keyfile.read_text().strip(),
-        MAX_CONTENT_LENGTH=8 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=2),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
         DATA_DIR=data, UPLOADS=uploads, DB_PATH=data / "aquaguard.db",
         DUMMY_HASH=generate_password_hash(secrets.token_hex(8)),
+        # AI engine: "local", "claude" or "auto" (Claude when ANTHROPIC_API_KEY is set).
+        AI_ENGINE=os.environ.get("AQUAGUARD_AI", "auto"),
+        # Run the AI workflow inline instead of in a background thread (tests).
+        AGENT_SYNC=False,
     )
     dbm.init_db(app.config["DB_PATH"])
     app.extensions["aquaguard_limiter"] = security.Limiter()
@@ -51,7 +62,7 @@ def create_app(data_dir=None):
     def headers(resp):
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
-            "script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; "
+            "script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         resp.headers["X-Content-Type-Options"] = "nosniff"
         # OpenStreetMap asks for the site origin as referrer when serving tiles.
@@ -61,11 +72,22 @@ def create_app(data_dir=None):
     @app.context_processor
     def common():
         lang = g.get("lang", DEFAULT)
+        user = g.get("user")
+        unseen = False
+        if user is not None:
+            try:
+                from .social import unseen_updates
+                unseen = unseen_updates(user)
+            except Exception:  # never break a page over the notification dot
+                unseen = False
         return {
             "t": lambda key, **kw: translate(lang, key, **kw),
             "lang": lang, "dir": LANGS[lang]["dir"], "LANGS": LANGS,
-            "user": g.get("user"), "csrf": security.csrf_token(),
-            "is_staff": security.is_staff(),
+            "user": user, "csrf": security.csrf_token(),
+            "is_staff": security.is_staff(), "endpoint": request.endpoint or "",
+            "unseen": unseen, "CATEGORY_LIST": CATEGORIES, "GROUP_ICONS": GROUP_ICONS,
+            "group_of": group_of, "initials": initials,
+            "cat_icon": lambda c: CATEGORIES.get(c, {}).get("icon", "heart"),
         }
 
     @app.template_filter("day")
@@ -77,6 +99,34 @@ def create_app(data_dir=None):
             return d.strftime("%d %b %Y, %H:%M" if with_time else "%d %b %Y")
         return d.strftime("%Y-%m-%d %H:%M" if with_time else "%Y-%m-%d")
 
+    @app.template_filter("eventday")
+    def eventday(value):
+        """'Sun, 19 Jan' style date for events."""
+        if not value:
+            return ""
+        try:
+            d = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+        return d.strftime("%a, %d %b") if g.get("lang", DEFAULT) == "en" else d.strftime("%Y-%m-%d")
+
+    @app.template_filter("ago")
+    def ago(value):
+        lang = g.get("lang", DEFAULT)
+        try:
+            seconds = (datetime.now() - datetime.fromisoformat(value)).total_seconds()
+        except (TypeError, ValueError):
+            return ""
+        if seconds < 60:
+            return translate(lang, "time.now")
+        if seconds < 3600:
+            return translate(lang, "time.m", n=int(seconds // 60))
+        if seconds < 86400:
+            return translate(lang, "time.h", n=int(seconds // 3600))
+        if seconds < 86400 * 30:
+            return translate(lang, "time.d", n=int(seconds // 86400))
+        return day(value)
+
     @app.template_filter("rs")
     def rs(value):
         return f"{int(value or 0):,}"
@@ -84,6 +134,21 @@ def create_app(data_dir=None):
     @app.template_filter("num")
     def num(value):
         return "" if value is None else f"{value:g}"
+
+    @app.template_filter("fromjson")
+    def fromjson(value):
+        import json
+        try:
+            return json.loads(value or "null") or []
+        except ValueError:
+            return []
+
+    @app.template_filter("compact")
+    def compact(value):
+        value = int(value or 0)
+        if value >= 1000:
+            return f"{value / 1000:.1f}k".replace(".0k", "k")
+        return str(value)
 
     @app.errorhandler(400)
     @app.errorhandler(403)
@@ -94,9 +159,14 @@ def create_app(data_dir=None):
     def problem(err):
         words = {403: "Your account does not have access to this page.",
                  404: "That page was not found.",
-                 413: "That file is too large. The limit is 8 MB."}
+                 413: "That file is too large. The limit is 16 MB per upload."}
         return render_template("error.html", message=words.get(err.code, err.description)), err.code
 
     from .views import bp
     app.register_blueprint(bp)
     return app
+
+
+def initials(name):
+    parts = [p for p in (name or "?").replace("(", " ").split() if p[:1].isalnum()]
+    return ("".join(p[0] for p in parts[:2]) or "?").upper()

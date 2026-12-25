@@ -1,16 +1,17 @@
 {% extends "base.html" %}
-{% from "_macros.html" import level_badge, status_badge with context %}
-{% set public_states = ('reviewed', 'assigned', 'fixed', 'confirmed') %}
+{% from "_macros.html" import icon, avatar, level_badge, status_badge, cat_chip, react_button, share_button with context %}
 {% block title %}{{ t('case.title', code=r.code) }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-wide{% endblock %}
 {% block body %}
-
+<a class="back" href="{{ url_for('main.home') }}">{{ icon('back') }}{{ t('nav.back_feed') }}</a>
 <header class="case-head">
   <div>
-    <p class="eyebrow">{{ t('kind.' + r.kind) }}</p>
+    {{ cat_chip(r.category) }}
     <h1><span class="code" dir="ltr">{{ r.code }}</span> · {{ r.place }}</h1>
-    <p class="muted">{{ t('case.reported_on', date=r.created|day) }}{% if r.reporters > 1 %} · {{ t('case.reporters', n=r.reporters) }}{% endif %}</p>
+    <p class="muted">{{ t('case.reported_on', date=r.created|day) }}{% if r.reporters > 1 %} · {{ t('case.reporters', n=r.reporters) }}{% endif %}
+      {% if r.user_id and not r.anonymous and (r.status in public_states or priv) %} · {{ t('case.by', name=r.reporter_name or r.reporter_username) }}{% endif %}</p>
   </div>
-  <div class="case-badges">{{ status_badge(r) }}</div>
+  <div class="case-badges">{{ status_badge(r) }} {{ level_badge(r) }}</div>
 </header>
 
 {% if r.status == 'merged' %}
@@ -19,10 +20,10 @@
   <p class="callout">{{ t('case.rejected_note') }}</p>
 {% endif %}
 
-{% if step_index >= 0 %}
-<ol class="progress" aria-label="{{ t('case.progress') }}">
-  {% for s in STEPS %}
-    <li class="{% if loop.index0 < step_index %}done{% elif loop.index0 == step_index %}current{% endif %}">{{ t('step.' + s) }}</li>
+{% if life_index >= 0 %}
+<ol class="lifecycle" aria-label="{{ t('case.progress') }}">
+  {% for s in life %}
+    <li class="{% if loop.index0 < life_index %}done{% elif loop.index0 == life_index %}current{% endif %}">{{ t('life.' + s) }}</li>
   {% endfor %}
 </ol>
 {% endif %}
@@ -31,39 +32,7 @@
 <div class="case-grid">
   <div class="case-main">
 
-    <section class="panel">
-      <h2>{{ t('case.priority') if r.kind == 'leak' else t('case.risk') }}: {{ level_badge(r) }}</h2>
-      <h3>{{ t('case.why') }}</h3>
-      <ul class="reasons">{% for line in reasons %}<li>{{ line }}</li>{% endfor %}</ul>
-      {% if steps %}
-        <h3>{{ t('case.next') }}</h3>
-        <ul class="steps">{% for line in steps %}<li>{{ line }}</li>{% endfor %}</ul>
-      {% endif %}
-      {% if r.kind == 'quality' %}<p class="callout">{{ t('case.lab_note') }}</p>{% endif %}
-    </section>
-
-    <section class="panel">
-      <h2>{{ t('case.details') }}</h2>
-      <dl class="facts">
-        {% if r.kind == 'quality' %}
-          <dt>{{ t('case.source_type') }}</dt><dd>{{ t('source.' + r.source_type) }}</dd>
-          <dt>{{ t('case.readings') }}</dt>
-          <dd dir="ltr" class="readings">
-            {% if r.ph is not none %}<span>pH {{ r.ph|num }}</span>{% endif %}
-            {% if r.tds is not none %}<span>TDS {{ r.tds|num }} mg/L</span>{% endif %}
-            {% if r.turbidity is not none %}<span>{{ r.turbidity|num }} NTU</span>{% endif %}
-          </dd>
-          <dt>{{ t('report.field_test') }}</dt><dd>{{ t('field.' + r.field_test) }}</dd>
-        {% else %}
-          <dt>{{ t('report.spread') }}</dt><dd>{{ t('spread.' ~ r.spread) }}</dd>
-          {% if r.cause %}<dt>{{ t('case.cause') }}</dt><dd>{{ t('cause.' + r.cause) }}</dd>{% endif %}
-        {% endif %}
-        {% if r.description and (priv or r.status in public_states) %}
-          <dt>{{ t('case.description') }}</dt><dd>{{ r.description }}</dd>
-        {% endif %}
-      </dl>
-    </section>
-
+    {# ------------------------------------------------ photos #}
     <section class="panel">
       <h2>{{ t('case.photos') }}</h2>
       <div class="photos">
@@ -71,6 +40,7 @@
           <figcaption>{{ t('case.before') }}</figcaption>
           {% if r.photo and (priv or (r.photo_public and r.status in public_states)) %}
             <img src="{{ url_for('main.photo', code=r.code, which='before') }}" alt="{{ t('case.before') }}">
+            {% if r.credit %}<p class="credit">{{ r.credit }}</p>{% endif %}
           {% elif r.photo %}<p class="muted">{{ t('case.photo_private') }}</p>
           {% else %}<p class="muted">{{ t('case.no_photo') }}</p>{% endif %}
         </figure>
@@ -81,11 +51,108 @@
         </figure>
         {% endif %}
       </div>
-      {% if priv %}<p class="staff-note">Staff view: you see the original photos. The public sees face-blurred copies, and only after approval (before) or confirmation (after).</p>{% endif %}
+      {% if priv %}<p class="staff-note">Staff view: you see the original photos. The public sees face-blurred copies, and only after approval (before) or verification (after).</p>{% endif %}
+      {% if r.status in public_states %}
+      <div class="post-actions">
+        {{ react_button('report', r.id, 'support', 'support' in mine, counts.support, t('post.support'), 'hand') }}
+        {{ react_button('report', r.id, 'like', 'like' in mine, counts.like, t('post.like'), 'heart') }}
+        <a class="act" href="#comments">{{ icon('comment') }}<span class="n">{{ counts.comments }}</span></a>
+        {{ share_button('report', r.id, counts.shares, url_for('main.detail', code=r.code)) }}
+        <span class="spacer"></span>
+        {{ react_button('report', r.id, 'save', 'save' in mine, none, t('post.save'), 'save') }}
+      </div>
+      {% endif %}
+    </section>
+
+    {# ------------------------------------------------ AI workflow #}
+    {% if agent %}
+    <section class="panel" id="agent" {% if agent_running %}data-agent-url="{{ url_for('main.api_agent', code=r.code) }}"{% endif %}>
+      <div class="panel-head">
+        <h2>{{ t('agent.title') }}</h2>
+        <span class="ai-label">{{ icon('cpu') }}{{ t('agent.badge') }}</span>
+      </div>
+      <p class="hint">{{ t('agent.lead') }}</p>
+      <div class="agent" id="agent-steps">
+        {% for phase, steps in agent %}
+          <p class="agent-phase">{{ t('agent.phase_' + phase) }}</p>
+          {% for s in steps %}
+          <div class="agent-step s-{{ s.status }}">
+            <span class="state">{% if s.status == 'done' %}{{ icon('check') }}{% elif s.status == 'failed' %}{{ icon('x') }}{% elif s.status == 'skipped' %}{{ icon('x') }}{% endif %}</span>
+            <span><strong>{{ t('agent.' + s.step) }} · <span class="muted">{{ t('agent.s_' + s.status) }}</span></strong>
+              {% if priv and s.summary %}<small>{{ s.summary }}</small>{% endif %}</span>
+          </div>
+          {% endfor %}
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {# ------------------------------------------------ AI analysis (staff, responsible NGO) #}
+    {% if priv and analysis %}
+    <section class="panel ai-box">
+      <div class="panel-head">
+        <h2>AI analysis</h2>
+        {% if can.pdf %}<a class="btn btn-quiet btn-sm" href="{{ url_for('main.case_pdf', code=r.code) }}">{{ icon('file') }}<span>Case PDF</span></a>{% endif %}
+      </div>
+      <p><span class="ai-label">{{ icon('cpu') }}AI prediction</span> <span class="muted">{{ analysis.engine_name }}</span></p>
+      {% if analysis.engine_note %}<p class="warn">{{ analysis.engine_note }}</p>{% endif %}
+      <dl class="facts">
+        <dt>Suggested category</dt><dd>{{ t('cat.' + analysis.category) if analysis.category in categories else analysis.category }} ({{ '%.0f'|format((analysis.confidence or 0) * 100) }}% confidence){% if analysis.category != r.category %} · <strong>citizen chose {{ t('cat.' + r.category) }}</strong>{% endif %}</dd>
+        {% if analysis.severity %}<dt>AI severity estimate</dt><dd>{{ analysis.severity }}{% if analysis.severity_reason %}: {{ analysis.severity_reason }}{% endif %}</dd>{% endif %}
+        <dt>Recommended action</dt><dd>{{ analysis.recommended_action }}</dd>
+        {% if analysis.route %}<dt>Suggested route</dt><dd>{{ 'Government authority' if analysis.route.route == 'gov' else 'NGO' }}{% if analysis.route.authority_name %}: {{ analysis.route.authority_name }}{% endif %}</dd>{% endif %}
+      </dl>
+      {% if analysis.observations %}<h3>Observations</h3><ul class="bullets">{% for o in analysis.observations %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
+      {% if analysis.route and analysis.route.reasons %}<h3>Why this route</h3><ul class="bullets">{% for o in analysis.route.reasons %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
+      {% if analysis.missing_information %}<h3>Missing information</h3><ul class="bullets">{% for o in analysis.missing_information %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
+      {% if analysis.duplicates %}<h3>Possible duplicates</h3><ul class="bullets">{% for d in analysis.duplicates %}<li><a href="{{ url_for('main.detail', code=d.code) }}" dir="ltr">{{ d.code }}</a> · {{ d.why }}{% if d.metres is not none %}, {{ d.metres }} m away{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if analysis.review %}
+        <h3>Human review</h3>
+        <p><span class="fact-label">{{ icon('shield') }}Required{% if analysis.review.priority %} · priority{% endif %}</span></p>
+        {% if analysis.review.reasons %}<ul class="bullets">{% for o in analysis.review.reasons %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}
+      <p class="hint">Verified facts are what the citizen submitted (photo, location, readings) and what a reviewer confirms. Everything labelled AI is a prediction.</p>
+    </section>
+    {% endif %}
+
+    {# ------------------------------------------------ priority / risk #}
+    <section class="panel">
+      <h2>{{ t('case.priority') if r.kind != 'quality' else t('case.risk') }}: {{ level_badge(r) }}</h2>
+      <h3>{{ t('case.why') }}</h3>
+      <ul class="reasons">{% for line in reasons %}<li>{{ line }}</li>{% endfor %}</ul>
+      {% if steps %}
+        <h3>{{ t('case.next') }}</h3>
+        <ul class="steps">{% for line in steps %}<li>{{ line }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if r.kind == 'quality' or r.category in ('contamination', 'hand_pump') %}<p class="callout">{{ t('case.lab_note') }}</p>{% endif %}
+    </section>
+
+    <section class="panel">
+      <h2>{{ t('case.details') }}</h2>
+      <dl class="facts">
+        <dt>{{ t('report.category') }}</dt><dd>{{ t('cat.' + r.category) }}</dd>
+        {% if r.kind == 'quality' %}
+          <dt>{{ t('case.source_type') }}</dt><dd>{{ t('source.' + (r.source_type or 'other')) }}</dd>
+          <dt>{{ t('case.readings') }}</dt>
+          <dd dir="ltr" class="readings">
+            {% if r.ph is not none %}<span>pH {{ r.ph|num }}</span>{% endif %}
+            {% if r.tds is not none %}<span>TDS {{ r.tds|num }} mg/L</span>{% endif %}
+            {% if r.turbidity is not none %}<span>{{ r.turbidity|num }} NTU</span>{% endif %}
+            {% if r.ph is none and r.tds is none and r.turbidity is none %}<span>—</span>{% endif %}
+          </dd>
+          <dt>{{ t('report.field_test') }}</dt><dd>{{ t('field.' + (r.field_test or 'none')) }}</dd>
+        {% elif r.spread %}
+          <dt>{{ t('report.spread') if r.kind == 'leak' else t('report.size') }}</dt><dd>{{ t('spread.' ~ r.spread) if r.kind == 'leak' else t('size.' ~ r.spread) }}</dd>
+          {% if r.cause %}<dt>{{ t('case.cause') }}</dt><dd>{{ t('cause.' + r.cause) }}</dd>{% endif %}
+        {% endif %}
+        {% if r.description and (priv or r.status in public_states) %}
+          <dt>{{ t('case.description') }}</dt><dd>{{ r.description }}</dd>
+        {% endif %}
+      </dl>
     </section>
 
     {# ------------------------------------------------ staff: review #}
-    {% if priv and is_staff and r.status == 'new' %}
+    {% if priv and is_staff and r.status in ('new', 'analyzed') %}
     <section class="panel staff">
       <h2>Review</h2>
       {% if r.kind == 'leak' %}
@@ -116,8 +183,14 @@
       {% endif %}
 
       {% if can.review %}
+      {% set sug_route = analysis.route.route if analysis and analysis.route else 'ngo' %}
       <form method="post" action="{{ url_for('main.review', code=r.code) }}" class="form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Category (confirm or correct the citizen's choice)
+          <select name="category">
+            {% for key in categories %}<option value="{{ key }}" {% if key == r.category %}selected{% endif %}>{{ t('cat.' + key) }}{% if analysis and key == analysis.category and key != r.category %} (AI suggestion){% endif %}</option>{% endfor %}
+          </select>
+        </label>
         {% if r.kind == 'leak' %}
         <label>Cause
           <select name="cause" required>
@@ -126,12 +199,19 @@
           </select>
         </label>
         {% endif %}
+        <fieldset>
+          <legend>Route {% if analysis and analysis.route %}<span class="ai-label">{{ icon('cpu') }}AI suggests {{ 'government' if sug_route == 'gov' else 'NGO' }}</span>{% endif %}</legend>
+          <label class="check"><input type="radio" name="route" value="ngo" {% if sug_route == 'ngo' %}checked{% endif %}> <span><strong>NGO, matched by the agent</strong><br><span class="hint">Ranks verified NGOs (expertise 40%, coverage 30%, availability 20%, performance 10%) and offers the case to the best match.</span></span></label>
+          <label class="check"><input type="radio" name="route" value="gov" {% if sug_route == 'gov' %}checked{% endif %}> <span><strong>Government authority</strong><br><span class="hint">No public fundraiser: routine public services are the authority's job.</span></span></label>
+          <label class="check"><input type="radio" name="route" value="open"> <span><strong>Open to all verified NGOs</strong><br><span class="hint">Any verified NGO can claim it (original flow).</span></span></label>
+          <label>Authority (government route)<input name="authority_name" maxlength="160" value="{{ analysis.route.authority_name if analysis and analysis.route and analysis.route.authority_name else '' }}"></label>
+        </fieldset>
         {% if r.photo %}
-        <label class="check"><input type="checkbox" name="photo_public" value="1"> Show the face-blurred photo publicly</label>
+        <label class="check"><input type="checkbox" name="photo_public" value="1" checked> Show the face-blurred photo publicly (it appears in the feed)</label>
         {% endif %}
-        <div class="row">
-          <button class="button" name="decision" value="approve">Approve</button>
-          <button class="button button-danger" name="decision" value="reject" formnovalidate>Reject</button>
+        <div class="row-gap">
+          <button class="btn btn-primary" name="decision" value="approve">Approve</button>
+          <button class="btn btn-danger" name="decision" value="reject" formnovalidate>Reject</button>
         </div>
       </form>
 
@@ -140,119 +220,197 @@
         <label>Merge into case
           <input name="target" placeholder="AG-XXXXXX" dir="ltr" value="{{ candidates[0][1].code if candidates else '' }}" required>
         </label>
-        <button class="button button-quiet">Merge as duplicate</button>
+        <button class="btn btn-quiet">Merge as duplicate</button>
       </form>
       {% endif %}
     </section>
     {% endif %}
 
-    {# ------------------------------------------------ NGO action #}
+    {# ------------------------------------------------ matching (staff) #}
+    {% if priv and is_staff and (offers or (analysis and analysis.ranking)) %}
+    <section class="panel staff">
+      <h2>NGO matching</h2>
+      {% if offers %}
+      <h3>Offers</h3>
+      <ul class="list">
+        {% for o in offers %}<li><span class="grow"><strong>{{ o.org }}</strong><small>rank {{ o.rank }} · score {{ '%.0f'|format(o.score) }}/100 · {{ o.created|day(true) }}{% if o.note %} · “{{ o.note }}”{% endif %}</small></span><span class="badge">{{ o.status }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if analysis and analysis.ranking %}
+      <h3>Ranking</h3>
+      {% for n in analysis.ranking[:5] %}
+        <div class="qcard">
+          <div class="qcard-head"><span class="grow"><strong>{{ n.rank }}. {{ n.org }}</strong> {% if not n.eligible %}<span class="badge">{{ n.why_not }}</span>{% endif %}</span><span class="score-big">{{ '%.0f'|format(n.score) }}</span></div>
+          <ul class="bullets">{% for e in n.explanation %}<li>{{ e }}</li>{% endfor %}</ul>
+        </div>
+      {% endfor %}
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {# ------------------------------------------------ offer to this NGO #}
+    {% if my_offer %}
+    <section class="panel staff">
+      <h2>This case has been offered to your NGO</h2>
+      <p>Match score <strong>{{ '%.0f'|format(my_offer.score) }}/100</strong>. Review the case and the PDF, then accept with your plan and targets, or decline so the agent can offer it to the next NGO.</p>
+      <div class="row-gap">
+        <a class="btn btn-primary" href="{{ url_for('main.offer_page', oid=my_offer.id) }}">Review and respond</a>
+        {% if r.pdf %}<a class="btn btn-quiet" href="{{ url_for('main.case_pdf', code=r.code) }}">{{ icon('file') }}<span>Case PDF</span></a>{% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    {# ------------------------------------------------ responsible party #}
     {% if r.status in public_states %}
     <section class="panel" id="ngo">
-      <h2>{{ t('case.ngo_section') }}</h2>
-      {% if r.status == 'reviewed' %}
-        <p>{{ t('case.waiting_ngo') }}</p>
+      <h2>{{ t('case.action') }}</h2>
+      {% if r.route == 'gov' %}
+        <p>{{ icon('gov') }} {{ t('case.gov_route') }}</p>
+        <dl class="facts"><dt>{{ t('case.authority') }}</dt><dd>{{ r.authority_name or '—' }}</dd>
+        {% if r.spent is not none and r.spent %}<dt>{{ t('case.spent') }}</dt><dd dir="ltr">Rs {{ r.spent|rs }}</dd>{% endif %}</dl>
+      {% elif r.status in ('reviewed', 'matched') and not r.ngo_id %}
+        <p>{{ t('case.waiting_ngo') if r.status == 'reviewed' else t('case.matching') }}</p>
         {% if can.claim %}
         <form method="post" action="{{ url_for('main.claim', code=r.code) }}" class="form staff">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label>Cost estimate (Rs)<input name="estimate" inputmode="numeric" required></label>
           <label>Plan<textarea name="plan" maxlength="500" rows="3" required></textarea></label>
           <p class="hint">Your estimate, plan and the payment channel recorded at verification become public.</p>
-          <button class="button">Claim this case</button>
+          <button class="btn btn-primary">Claim this case</button>
         </form>
         {% elif can.claim_blocked %}
           <p class="warn">Your NGO is not verified yet, so it cannot claim cases. An admin must check your registration first.</p>
         {% endif %}
-      {% else %}
+      {% endif %}
+      {% if r.ngo_id %}
         <dl class="facts">
           <dt>{{ t('case.ngo') }}</dt>
-          <dd><strong>{{ r.ngo_org }}</strong>
+          <dd><a href="{{ url_for('main.org_profile', uid=r.ngo_id) }}"><strong>{{ r.ngo_org }}</strong></a>
             {% if r.ngo_verified_at %}<br><span class="muted">{{ t('case.verified', reg=r.reg_no, authority=r.authority, date=r.ngo_verified_at|day) }}</span>{% endif %}</dd>
-          <dt>{{ t('case.estimate') }}</dt><dd dir="ltr">Rs {{ r.estimate|rs }}</dd>
-          <dt>{{ t('case.plan') }}</dt><dd>{{ r.plan }}</dd>
+          {% if r.estimate %}<dt>{{ t('case.estimate') }}</dt><dd dir="ltr">Rs {{ r.estimate|rs }}</dd>{% endif %}
+          {% if r.plan %}<dt>{{ t('case.plan') }}</dt><dd>{{ r.plan }}</dd>{% endif %}
           {% if r.spent is not none %}<dt>{{ t('case.spent') }}</dt><dd dir="ltr">Rs {{ r.spent|rs }}</dd>{% endif %}
         </dl>
+      {% endif %}
 
-        {% if retest %}
-        <h3>{{ t('case.retest') }}: <span class="badge level-{{ retest.level }}">{{ t('level.' + retest.level) }}</span></h3>
-        <ul class="reasons">{% for line in retest.reasons_text %}<li>{{ line }}</li>{% endfor %}</ul>
-        {% endif %}
-        {% if r.recheck_note and (priv or r.status == 'confirmed') %}
-          <p class="muted">Reviewer note: {{ r.recheck_note }}</p>
-        {% endif %}
+      {% if campaign and campaign.status in ('live', 'closed') %}
+        <a class="case-card" href="{{ url_for('main.campaign', code=campaign.code) }}">
+          <span class="mini-thumb cat-bg-{{ group_of(campaign.category) }}">{{ icon(cat_icon(campaign.category)) }}</span>
+          <span class="grow"><strong>{{ campaign.headline }}</strong><small>{{ t('case.campaign_link') }}</small></span>
+          {{ icon('back', 'flip') }}
+        </a>
+      {% elif campaign and priv %}
+        <p class="note">Campaign {{ campaign.code }} is {{ campaign.status }}; it becomes public after approval and publishing.</p>
+      {% endif %}
 
-        {% if r.payment_info and r.status == 'assigned' %}
-        <div class="donate">
-          <h3>{{ t('case.payment') }}</h3>
-          <p class="payment" dir="auto">{{ r.payment_info }}</p>
-          <p class="warn">{{ t('case.payment_warn') }}</p>
-        </div>
-        {% endif %}
+      {% if retest %}
+      <h3>{{ t('case.retest') }}: <span class="badge level-{{ retest.level }}">{{ t('level.' + retest.level) }}</span></h3>
+      <ul class="reasons">{% for line in retest.reasons_text %}<li>{{ line }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if r.recheck_note and (priv or r.status == 'confirmed') %}
+        <p class="muted">{{ t('case.reviewer_note') }}: {{ r.recheck_note }}</p>
+      {% endif %}
 
+      {% if r.payment_info and r.status == 'assigned' and not campaign %}
+      <div class="callout">
+        <h3>{{ t('case.payment') }}</h3>
+        <p class="payment" dir="auto">{{ r.payment_info }}</p>
+        <p class="warn">{{ t('case.payment_warn') }}</p>
+      </div>
+      {% endif %}
+
+      {% if pledges.n or can.pledge %}
         <h3>{{ t('case.pledges') }}</h3>
         <p>{{ t('case.pledge_total', total=pledges.total|rs, n=pledges.n) }}</p>
-        {% if r.estimate %}<meter min="0" max="{{ r.estimate }}" value="{{ [pledges.total, r.estimate]|min }}"></meter>{% endif %}
+        {% if r.estimate %}<progress class="bar bar-green" max="{{ r.estimate }}" value="{{ [pledges.total, r.estimate]|min }}"></progress>{% endif %}
         {% if can.pledge %}
         <form method="post" action="{{ url_for('main.pledge', code=r.code) }}" class="form inline-form">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label>{{ t('case.pledge_amount') }}<input name="amount" inputmode="numeric" placeholder="500" required></label>
-          <button class="button button-quiet">{{ t('case.pledge_btn') }}</button>
+          <button class="btn btn-quiet">{{ t('case.pledge_btn') }}</button>
         </form>
         {% endif %}
+      {% endif %}
 
-        {% if can.fix %}
-        <form method="post" action="{{ url_for('main.fix', code=r.code) }}" enctype="multipart/form-data" class="form staff">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <h3>Report the fix</h3>
-          {% if r.recheck_note %}<p class="warn">Sent back by reviewer: {{ r.recheck_note }}</p>{% endif %}
-          <label>After photo<input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required></label>
-          <label>Money spent (Rs)<input name="spent" inputmode="numeric" required></label>
-          {% if r.kind == 'quality' %}
-          <p class="field-label">Retest readings (at least one)</p>
-          <div class="row">
-            <label>pH<input name="retest_ph" inputmode="decimal"></label>
-            <label>TDS (mg/L)<input name="retest_tds" inputmode="decimal"></label>
-            <label>Turbidity (NTU)<input name="retest_turbidity" inputmode="decimal"></label>
-          </div>
-          <label>Field test kit
-            <select name="retest_field_test">{% for f in ('none', 'bacteria', 'arsenic', 'fluoride') %}<option value="{{ f }}">{{ t('field.' + f) }}</option>{% endfor %}</select>
-          </label>
-          {% endif %}
-          <button class="button">Submit fix for checking</button>
-        </form>
-        {% endif %}
+      {% if can.start %}
+      <form method="post" action="{{ url_for('main.start_work', code=r.code) }}" class="form staff">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <h3>Start work</h3>
+        <p class="hint">Funding does not mean the problem is solved: mark the work as started when it really begins.</p>
+        <label>Note (optional)<input name="note" maxlength="300"></label>
+        <button class="btn btn-primary">Mark as in progress</button>
+      </form>
+      {% endif %}
 
-        {% if can.recheck %}
-        <form method="post" action="{{ url_for('main.recheck', code=r.code) }}" class="form staff">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <h3>Check the fix</h3>
-          <p class="hint">Compare the before and after photos{% if retest %} and the retest{% endif %}. Visit the site if you can.</p>
-          <label>What you checked<textarea name="note" maxlength="300" rows="2" required></textarea></label>
-          <div class="row">
-            <button class="button" name="decision" value="pass">Confirm fix</button>
-            <button class="button button-danger" name="decision" value="fail">Send back to NGO</button>
-          </div>
-        </form>
+      {% if can.fix %}
+      <form method="post" action="{{ url_for('main.fix', code=r.code) }}" enctype="multipart/form-data" class="form staff">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <h3>Submit the resolution</h3>
+        {% if r.recheck_note %}<p class="warn">Sent back by reviewer: {{ r.recheck_note }}</p>{% endif %}
+        <label>After photo<input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required></label>
+        <label>Money spent (Rs)<input name="spent" inputmode="numeric" {% if user.role == 'ngo' %}required{% endif %}></label>
+        {% if r.kind == 'quality' %}
+        <p class="field-label">Retest readings (at least one)</p>
+        <div class="row">
+          <label>pH<input name="retest_ph" inputmode="decimal"></label>
+          <label>TDS (mg/L)<input name="retest_tds" inputmode="decimal"></label>
+          <label>Turbidity (NTU)<input name="retest_turbidity" inputmode="decimal"></label>
+        </div>
+        <label>Field test kit
+          <select name="retest_field_test">{% for f in ('none', 'bacteria', 'arsenic', 'fluoride') %}<option value="{{ f }}">{{ t('field.' + f) }}</option>{% endfor %}</select>
+        </label>
         {% endif %}
+        <button class="btn btn-primary">Submit for verification</button>
+      </form>
+      {% endif %}
+
+      {% if can.recheck %}
+      <form method="post" action="{{ url_for('main.recheck', code=r.code) }}" class="form staff">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <h3>Verify the resolution</h3>
+        <p class="hint">Compare the before and after photos{% if retest %} and the retest{% endif %}. Visit the site if you can.</p>
+        <label>What you checked<textarea name="note" maxlength="300" rows="2" required></textarea></label>
+        <div class="row-gap">
+          <button class="btn btn-primary" name="decision" value="pass">Verify resolution</button>
+          <button class="btn btn-danger" name="decision" value="fail">Send back</button>
+        </div>
+      </form>
       {% endif %}
     </section>
     {% endif %}
 
-    {# ------------------------------------------------ follow-up #}
+    {% if updates %}
+    <section class="panel">
+      <h2>{{ t('campaign.updates') }}</h2>
+      {% for u in updates %}
+      <article class="update">
+        <p class="update-head"><span class="kind-chip kind-{{ u.kind }}">{{ t('update.' + u.kind) }}</span> {{ u.org }} · {{ u.created|ago }}</p>
+        <p>{{ u.body }}</p>
+        {% if u.photo_pub %}<img src="{{ url_for('main.update_photo', uid=u.id) }}" alt="{{ t('update.' + u.kind) }}" loading="lazy">{% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
     {% if r.status == 'confirmed' %}
     <section class="panel" id="followup">
       <h2>{{ t('case.followup') }}</h2>
       {% if followup.open %}
-        <form method="post" action="{{ url_for('main.followup', code=r.code) }}" class="row">
+        <form method="post" action="{{ url_for('main.followup', code=r.code) }}" class="row-gap">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="button" name="verdict" value="working">{{ t('case.working') }}</button>
-          <button class="button button-danger" name="verdict" value="returned">{{ t('case.returned') }}</button>
+          <button class="btn btn-primary" name="verdict" value="working">{{ t('case.working') }}</button>
+          <button class="btn btn-danger" name="verdict" value="returned">{{ t('case.returned') }}</button>
         </form>
         <p class="muted">{{ t('case.followup_counts', working=followup.working, returned=followup.returned) }}</p>
       {% else %}
         <p>{{ t('case.followup_opens', date=followup.opens|day) }}</p>
       {% endif %}
     </section>
+    {% endif %}
+
+    {% if r.status in public_states %}
+      {% from "_comments.html" import comments_panel with context %}
+      {{ comments_panel(comments, 'report', r.id) }}
     {% endif %}
   </div>
 
@@ -261,7 +419,7 @@
     <section class="panel">
       <h2>{{ t('case.location') }}</h2>
       <div id="casemap" class="map map-small" data-lat="{{ spot[0] }}" data-lng="{{ spot[1] }}" data-level="{{ r.level }}" data-status="{{ r.status }}"></div>
-      {% if not priv %}<p class="note">{{ t('case.location_rounded', size='100 m' if r.kind == 'leak' else '1 km') }}</p>
+      {% if not priv %}<p class="note">{{ t('case.location_rounded', size='1 km' if r.kind == 'quality' else '100 m') }}</p>
       {% else %}<p class="staff-note" dir="ltr">Exact: {{ '%.5f'|format(r.lat) }}, {{ '%.5f'|format(r.lng) }}</p>{% endif %}
     </section>
     {% endif %}

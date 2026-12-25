@@ -1,53 +1,101 @@
-<!doctype html>
+{% from "_macros.html" import icon, avatar with context %}<!doctype html>
 <html lang="{{ lang }}" dir="{{ dir }}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}{{ t('app.name') }}{% endblock %}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e7a43">
+<title>{% block title %}{{ t('app.name') }} · {{ t('app.slogan') }}{% endblock %}</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
-<header class="top">
-  <div class="wrap top-row">
-    <a class="brand" href="{{ url_for('main.home') }}">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.6 4.4 6.5 8.2 6.5 11.6a6.5 6.5 0 0 1-13 0C5.5 10.7 8.4 6.9 12 2.5z"/></svg>
-      <span>{{ t('app.name') }}</span>
-    </a>
-    <nav class="nav" aria-label="Main">
-      <a href="{{ url_for('main.home') }}">{{ t('nav.map') }}</a>
-      <a href="{{ url_for('main.report') }}" class="nav-cta">{{ t('nav.report') }}</a>
-      <a href="{{ url_for('main.track') }}">{{ t('nav.track') }}</a>
-      {% if user %}
-        {% if user.role == 'admin' %}<a href="{{ url_for('main.admin') }}">{{ t('nav.admin') }}</a>
-        {% else %}<a href="{{ url_for('main.work') }}">{{ t('nav.work') }}</a>{% endif %}
-        <form method="post" action="{{ url_for('main.logout') }}" class="inline">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="link">{{ t('nav.signout') }} <span class="muted">({{ user.username }})</span></button>
-        </form>
-      {% else %}
-        <a href="{{ url_for('main.login') }}">{{ t('nav.signin') }}</a>
-      {% endif %}
-    </nav>
+<body class="{% block body_class %}{% endblock %}">
+{% include "_icons.html" %}
+<a class="skip" href="#main">{{ t('nav.skip') }}</a>
+
+{# ---------------- desktop sidebar ---------------- #}
+<aside class="sidebar" aria-label="{{ t('nav.main') }}">
+  <a class="brand" href="{{ url_for('main.home') }}">
+    <span class="brand-mark">{{ icon('logo') }}</span>
+    <span class="brand-text"><strong>AquaGuard</strong><small>{{ t('app.country') }}</small></span>
+  </a>
+  <nav class="side-nav">
+    <a href="{{ url_for('main.home') }}" {% if endpoint == 'main.home' %}aria-current="page"{% endif %}>{{ icon('home') }}<span>{{ t('nav.home') }}</span></a>
+    <a href="{{ url_for('main.explore') }}" {% if endpoint == 'main.explore' %}aria-current="page"{% endif %}>{{ icon('explore') }}<span>{{ t('nav.explore') }}</span></a>
+    <a href="{{ url_for('main.impact') }}" {% if endpoint in ('main.impact', 'main.track') %}aria-current="page"{% endif %}>{{ icon('heart') }}<span>{{ t('nav.impact') }}</span>{% if unseen %}<i class="dot-new" aria-label="{{ t('nav.new_updates') }}"></i>{% endif %}</a>
+    <a href="{{ url_for('main.profile') }}" {% if endpoint == 'main.profile' %}aria-current="page"{% endif %}>{{ icon('user') }}<span>{{ t('nav.profile') }}</span></a>
+    {% if user and user.role == 'ngo' %}
+      <a href="{{ url_for('main.ngo_portal') }}" {% if endpoint.startswith('main.ngo') or endpoint.startswith('main.campaign_') or endpoint == 'main.offer_page' %}aria-current="page"{% endif %}>{{ icon('briefcase') }}<span>{{ t('nav.ngo') }}</span></a>
+    {% elif user and user.role in ('reviewer', 'authority') %}
+      <a href="{{ url_for('main.work') }}" {% if endpoint == 'main.work' %}aria-current="page"{% endif %}>{{ icon('clipboard') }}<span>{{ t('nav.work') }}</span></a>
+    {% elif user and user.role == 'admin' %}
+      <a href="{{ url_for('main.admin') }}" {% if endpoint == 'main.admin' %}aria-current="page"{% endif %}>{{ icon('settings') }}<span>{{ t('nav.admin') }}</span></a>
+    {% endif %}
+  </nav>
+  <a class="btn btn-primary btn-block side-report" href="{{ url_for('main.report') }}">{{ icon('plus') }}<span>{{ t('nav.report') }}</span></a>
+
+  <div class="side-foot">
     <div class="langs" aria-label="{{ t('nav.language') }}">
+      {{ icon('globe') }}
       {% for code, info in LANGS.items() %}
         <a href="{{ url_for('main.set_lang', code=code) }}" lang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ info.name }}</a>
       {% endfor %}
     </div>
+    {% if user %}
+      <div class="side-user">
+        {{ avatar(user.display_name or user.org or user.username, user.id, 'sm') }}
+        <span class="side-user-name">{{ user.display_name or user.org or user.username }}<small>{{ t('role.' + user.role) }}</small></span>
+        <form method="post" action="{{ url_for('main.logout') }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="icon-btn" title="{{ t('nav.signout') }}" aria-label="{{ t('nav.signout') }}">{{ icon('logout') }}</button>
+        </form>
+      </div>
+    {% else %}
+      <div class="side-auth">
+        <a class="btn btn-quiet btn-sm" href="{{ url_for('main.login') }}">{{ t('nav.signin') }}</a>
+        <a class="btn btn-soft btn-sm" href="{{ url_for('main.signup') }}">{{ t('nav.signup') }}</a>
+      </div>
+    {% endif %}
+  </div>
+</aside>
+
+{# ---------------- mobile header ---------------- #}
+<header class="topbar">
+  <a class="brand" href="{{ url_for('main.home') }}">
+    <span class="brand-mark">{{ icon('logo') }}</span>
+    <span class="brand-text"><strong>AquaGuard</strong><small>{{ t('app.country') }}</small></span>
+  </a>
+  <div class="topbar-actions">
+    <a class="icon-btn bell" href="{{ url_for('main.impact') }}#updates" aria-label="{{ t('nav.updates') }}">{{ icon('bell') }}{% if unseen %}<i class="dot-new"></i>{% endif %}</a>
+    <a class="topbar-avatar" href="{{ url_for('main.profile') }}" aria-label="{{ t('nav.profile') }}">
+      {% if user %}{{ avatar(user.display_name or user.org or user.username, user.id, 'md') }}{% else %}<span class="avatar avatar-md avatar-ghost">{{ icon('user') }}</span>{% endif %}
+    </a>
   </div>
 </header>
 
-<main class="wrap">
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% for cat, msg in messages %}<p class="flash flash-{{ cat }}" role="status">{{ msg }}</p>{% endfor %}
-  {% endwith %}
-  {% block body %}{% endblock %}
-</main>
+<div class="page {% block page_class %}{% endblock %}">
+  <main id="main" class="main">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in messages %}<p class="flash flash-{{ cat }}" role="status">{{ msg }}</p>{% endfor %}
+    {% endwith %}
+    {% block body %}{% endblock %}
+    <footer class="foot">
+      <p>{{ t('footer.demo') }} <a href="{{ url_for('main.credits') }}">{{ t('footer.credits') }}</a></p>
+      {% if lang != 'en' %}<p>{{ t('footer.review') }}</p>{% endif %}
+    </footer>
+  </main>
+  {% block aside %}{% endblock %}
+</div>
 
-<footer class="wrap foot">
-  <p>{{ t('footer.demo') }}</p>
-  {% if lang != 'en' %}<p>{{ t('footer.review') }}</p>{% endif %}
-</footer>
+{# ---------------- mobile bottom navigation ---------------- #}
+<nav class="bottombar" aria-label="{{ t('nav.main') }}">
+  <a href="{{ url_for('main.home') }}" {% if endpoint == 'main.home' %}aria-current="page"{% endif %}>{{ icon('home') }}<span>{{ t('nav.home') }}</span></a>
+  <a href="{{ url_for('main.explore') }}" {% if endpoint == 'main.explore' %}aria-current="page"{% endif %}>{{ icon('explore') }}<span>{{ t('nav.explore') }}</span></a>
+  <a href="{{ url_for('main.report') }}" class="bottom-report" {% if endpoint == 'main.report' %}aria-current="page"{% endif %}><span class="bottom-report-circle">{{ icon('plus') }}</span><span>{{ t('nav.report_short') }}</span></a>
+  <a href="{{ url_for('main.impact') }}" {% if endpoint == 'main.impact' %}aria-current="page"{% endif %}>{{ icon('heart') }}<span>{{ t('nav.impact') }}</span></a>
+  <a href="{{ url_for('main.profile') }}" {% if endpoint in ('main.profile', 'main.ngo_portal', 'main.work', 'main.admin') %}aria-current="page"{% endif %}>{{ icon('user') }}<span>{{ t('nav.profile') }}</span></a>
+</nav>
+
 <script src="{{ url_for('static', filename='leaflet/leaflet.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>

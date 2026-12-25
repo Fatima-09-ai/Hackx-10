@@ -1,0 +1,22 @@
+{% macro campaign_queue(campaigns) -%}
+<div class="queue">
+  {% for c in campaigns %}
+  <div class="qcard">
+    <div class="qcard-head">
+      <span class="grow"><a href="{{ url_for('main.campaign', code=c.code) }}"><strong>{{ c.headline }}</strong></a><br>
+        <small class="muted">{{ c.org }} · {{ t('cat.' + c.category) }} · {{ c.place }} · target Rs {{ c.funding_target|rs }}, {{ c.volunteer_target }} volunteers · submitted {{ c.submitted_at|ago }}{% if c.ai_engine %} · drafted by {{ 'Claude' if c.ai_engine == 'claude' else 'local template' }}{% endif %}</small></span>
+      <span class="badge cstatus-{{ c.status }}">{{ c.status }}</span>
+    </div>
+    <p class="hint">{{ c.caption|truncate(220) }}</p>
+    <p class="hint">Check: facts match the verified report and the NGO's plan; no invented beneficiaries, numbers or stories; photos are approved and face-blurred; government responsibilities are not turned into charity appeals.</p>
+    <form method="post" action="{{ url_for('main.campaign_review', code=c.code) }}" class="inline-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Note (required to send back or reject)<input name="note" maxlength="400"></label>
+      <button class="btn btn-primary btn-sm" name="decision" value="approve">Approve</button>
+      <button class="btn btn-quiet btn-sm" name="decision" value="changes">Request changes</button>
+      <button class="btn btn-danger btn-sm" name="decision" value="reject">Reject</button>
+    </form>
+  </div>
+  {% else %}<p class="empty">No campaigns are waiting.</p>{% endfor %}
+</div>
+{%- endmacro %}

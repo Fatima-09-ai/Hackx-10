@@ -1,0 +1,44 @@
+{# Shared fields for accepting an offer, creating and editing a campaign. #}
+{% macro plan_fields(form, budget, timeline, role_slots, ev, budget_lines, timeline_lines, roles) -%}
+<fieldset>
+  <legend>Budget (preliminary, from your inspection)</legend>
+  <p class="hint">List what the money pays for. The AI never estimates costs; these numbers come only from you.</p>
+  <div class="budget-grid">
+    {% for i in range(1, budget_lines + 1) %}
+      {% set b = budget[i - 1] if budget|length >= i else {} %}
+      <input name="item_{{ i }}" maxlength="80" placeholder="Item {{ i }}" value="{{ form.get('item_' ~ i, b.item or '') }}" aria-label="Budget item {{ i }}">
+      <input name="amount_{{ i }}" inputmode="numeric" placeholder="Rs" value="{{ form.get('amount_' ~ i, b.amount if b.amount is defined else '') }}" aria-label="Amount {{ i }}" dir="ltr">
+    {% endfor %}
+  </div>
+  <label>Funding target from the public (Rs, 0 for none)<input name="funding_target" inputmode="numeric" value="{{ form.get('funding_target', ev.funding_target if ev.funding_target is defined else '') }}" dir="ltr"></label>
+</fieldset>
+
+<fieldset>
+  <legend>Volunteers (0 for none)</legend>
+  <div class="role-grid">
+    {% for key, info in roles.items() %}
+    <label>{{ t('role_v.' + key) }}{% if info.qualified_only %} <small class="muted">(qualified only)</small>{% endif %}
+      <input name="slots_{{ key }}" inputmode="numeric" value="{{ form.get('slots_' ~ key, role_slots.get(key, '')) }}" placeholder="0" dir="ltr"></label>
+    {% endfor %}
+  </div>
+  <p class="hint">Technical repairs and hazardous waste handling are limited to volunteers who state a qualification, and you approve each one.</p>
+  <div class="row">
+    <label>Event date<input type="date" name="event_date" value="{{ form.get('event_date', ev.event_date or '') }}"></label>
+    <label>Start<input type="time" name="event_start" value="{{ form.get('event_start', ev.event_start or '') }}"></label>
+    <label>End<input type="time" name="event_end" value="{{ form.get('event_end', ev.event_end or '') }}"></label>
+  </div>
+  <label>Eligibility<input name="eligibility" maxlength="400" value="{{ form.get('eligibility', ev.eligibility or '') }}" placeholder="e.g. 16 or older; under 18 with a guardian"></label>
+  <label>Safety requirements<input name="safety" maxlength="400" value="{{ form.get('safety', ev.safety or '') }}" placeholder="e.g. Gloves and masks provided; closed shoes; no handling of sharp or medical waste"></label>
+</fieldset>
+
+<fieldset>
+  <legend>Timeline</legend>
+  {% for i in range(1, timeline_lines + 1) %}
+    {% set s = timeline[i - 1] if timeline|length >= i else {} %}
+    <div class="budget-grid">
+      <input name="what_{{ i }}" maxlength="120" placeholder="Step {{ i }}" value="{{ form.get('what_' ~ i, s.what or '') }}" aria-label="Timeline step {{ i }}">
+      <input name="when_{{ i }}" maxlength="40" placeholder="When" value="{{ form.get('when_' ~ i, s.when or '') }}" aria-label="When {{ i }}">
+    </div>
+  {% endfor %}
+</fieldset>
+{%- endmacro %}

@@ -31,9 +31,32 @@ ACTIONS = {
     "ngo_unverified": "NGO verification removed",
     "user_created": "Account created",
     "settings": "Settings changed",
+    # Added with the agentic workflow, campaigns and the social feed
+    "analyzed": "AI analysis complete",
+    "offered": "Offered to an NGO",
+    "no_match": "No eligible NGO left; opened to all",
+    "offer_accepted": "NGO accepted the case",
+    "offer_declined": "NGO declined the case",
+    "authority_assigned": "Routed to a government authority",
+    "work_started": "Work started",
+    "campaign_drafted": "Campaign draft written",
+    "campaign_created": "Campaign created",
+    "campaign_submitted": "Campaign submitted for approval",
+    "campaign_approved": "Campaign approved",
+    "campaign_changes": "Campaign sent back for changes",
+    "campaign_rejected": "Campaign rejected",
+    "campaign_published": "Campaign published",
+    "campaign_closed": "Campaign closed",
+    "donation": "Simulated donation",
+    "volunteer_signup": "Volunteer registered",
+    "volunteer_decision": "Volunteer application decided",
+    "update_posted": "NGO update posted",
+    "signup": "Citizen account created",
+    "comment_hidden": "Comment hidden",
 }
 PUBLIC_ACTIONS = ("submitted", "approved", "merge_target", "claimed", "fixed",
-                  "confirmed", "sent_back", "reopened")
+                  "confirmed", "sent_back", "reopened", "analyzed", "offer_accepted",
+                  "authority_assigned", "work_started", "campaign_published")
 
 
 # ------------------------------------------------------------ rate limits
@@ -75,6 +98,10 @@ def role():
 
 def is_staff():
     return role() in ("reviewer", "admin")
+
+
+def is_org():
+    return role() in ("ngo", "authority")
 
 
 def is_verified_ngo(user=None):
@@ -121,10 +148,13 @@ def log(action, code="", detail="", actor=None, at=None, db=None):
     db = db or get_db()
     if actor is None:
         actor = g.user["username"] if g.get("user") else "public"
-    last = db.execute("SELECT mac FROM audit ORDER BY id DESC LIMIT 1").fetchone()
     row = (at or now(), actor, action, code, detail)
-    db.execute("INSERT INTO audit(at,actor,action,code,detail,mac) VALUES(?,?,?,?,?,?)",
-               (*row, _mac(last["mac"] if last else "", *row)))
+    # Insert first: this takes the database write lock, so the previous row read
+    # next cannot change underneath us (the AI workflow writes from another thread).
+    new_id = db.execute("INSERT INTO audit(at,actor,action,code,detail,mac) VALUES(?,?,?,?,?,'')",
+                        row).lastrowid
+    last = db.execute("SELECT mac FROM audit WHERE id < ? ORDER BY id DESC LIMIT 1", (new_id,)).fetchone()
+    db.execute("UPDATE audit SET mac=? WHERE id=?", (_mac(last["mac"] if last else "", *row), new_id))
 
 
 def broken_at(rows):

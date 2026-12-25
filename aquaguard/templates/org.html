@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, avatar, campaign_post with context %}
+{% block title %}{{ o.org }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<header class="profile-head">
+  <span class="ring">{{ avatar(o.org, o.id, 'lg') }}</span>
+  <div>
+    <h1>{{ o.org }} <span class="verified">{{ icon('verified') }}</span></h1>
+    <p class="muted">{{ t('post.verified_ngo') }}{% if o.org_city %} · {{ o.org_city }}{% endif %}{% if o.demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
+  </div>
+</header>
+{% if o.tagline %}<p class="lead">{{ o.tagline }}</p>{% endif %}
+<form method="post" action="{{ url_for('main.follow', org_id=o.id) }}" class="js-follow">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="btn {{ 'btn-quiet is-on' if o.id in followed else 'btn-primary' }}" data-on="{{ t('org.following') }}" data-off="{{ t('org.follow') }}">{{ t('org.following') if o.id in followed else t('org.follow') }}</button>
+</form>
+
+<div class="stat-strip">
+  <div class="stat"><span class="stat-n" dir="ltr">{{ stats.raised|rs }}</span><span class="stat-l">{{ t('org.raised') }}</span></div>
+  <div class="stat"><span class="stat-n">{{ stats.volunteers }}</span><span class="stat-l">{{ t('org.volunteers') }}</span></div>
+  <div class="stat"><span class="stat-n">{{ stats.resolved }}</span><span class="stat-l">{{ t('org.resolved') }}</span></div>
+  <div class="stat"><span class="stat-n">{{ stats.followers }}</span><span class="stat-l">{{ t('org.followers') }}</span></div>
+</div>
+
+<section class="card">
+  {% if o.org_bio %}<p dir="auto">{{ o.org_bio }}</p>{% endif %}
+  <dl class="facts">
+    <dt>{{ t('org.registration') }}</dt><dd>{{ t('case.verified', reg=o.reg_no, authority=o.authority, date=o.verified_at|day) }}</dd>
+    {% if expertise %}<dt>{{ t('org.expertise') }}</dt><dd><span class="chips">{% for e in expertise %}<span class="chip">{{ t('cat.' + e) }}</span>{% endfor %}</span></dd>{% endif %}
+    {% if areas %}<dt>{{ t('org.areas') }}</dt><dd>{% for a in areas %}{{ a.name }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+    {% if o.payment_info %}<dt>{{ t('case.payment') }}</dt><dd dir="auto">{{ o.payment_info }}</dd>{% endif %}
+  </dl>
+</section>
+
+<h2>{{ t('org.campaigns') }}</h2>
+<div class="feed">
+  {% for card in campaigns %}{{ campaign_post(card) }}{% else %}<p class="empty">{{ t('org.no_campaigns') }}</p>{% endfor %}
+</div>
+{% endblock %}

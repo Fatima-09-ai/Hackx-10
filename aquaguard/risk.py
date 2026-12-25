@@ -22,6 +22,7 @@ FIELD_TESTS = ("none", "bacteria", "arsenic", "fluoride")
 SOURCE_TYPES = ("well", "hand_pump", "tap", "other")
 WATER_LEVELS = ("high", "medium", "unflagged", "unknown")
 LEAK_LEVELS = ("high", "medium", "low")
+HAZARD_KEYS = ("children", "health", "vectors", "traffic", "duration")
 
 # What to do next for each water-risk level (keys into i18n.py).
 NEXT_STEPS = {
@@ -95,6 +96,34 @@ def score_leak(spread, blocked, nearby):
         reasons.append(["r.blocked", {}])
     if extra:
         reasons.append(["r.nearby", {"count": nearby, "points": extra}])
+    reasons.append(["r.total", {"total": total}])
+    level = "high" if total >= LEAK_HIGH else "medium" if total >= LEAK_MEDIUM else "low"
+    return level, reasons, total
+
+
+HAZARD_MAX_POINTS = 2
+
+
+def score_issue(spread, blocked, nearby, hazards=()):
+    """Return (level, reasons, score) for garbage, drainage, sanitation, hand pump and
+    other non-leak problems. Same thresholds as leaks:
+
+    score = size (1-3) + 2 if a road or path is blocked
+            + 1 per other open report of the same category within 100 m (up to 3)
+            + 1 per hazard named in the description (up to 2).
+    """
+    if spread not in (1, 2, 3):
+        raise ValueError("spread must be 1, 2 or 3")
+    extra = min(max(nearby, 0), NEARBY_MAX_POINTS)
+    hazards = list(dict.fromkeys(hazards))[:HAZARD_MAX_POINTS]
+    total = spread + (2 if blocked else 0) + extra + len(hazards)
+    reasons = [[f"r.size_{spread}", {}]]
+    if blocked:
+        reasons.append(["r.blocked", {}])
+    if extra:
+        reasons.append(["r.nearby_issue", {"count": nearby, "points": extra}])
+    for h in hazards:
+        reasons.append([f"r.hazard_{h}", {}])
     reasons.append(["r.total", {"total": total}])
     level = "high" if total >= LEAK_HIGH else "medium" if total >= LEAK_MEDIUM else "low"
     return level, reasons, total

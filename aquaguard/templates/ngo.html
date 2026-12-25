@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, avatar, status_badge, level_badge with context %}
+{% block title %}NGO portal · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-wide{% endblock %}
+{% block body %}
+<header class="page-head">
+  <div class="profile-head">
+    {{ avatar(user.org or user.username, user.id, 'md') }}
+    <div>
+      <p class="eyebrow">NGO portal</p>
+      <h1>{{ user.org }}{% if verified %} <span class="verified">{{ icon('verified') }}</span>{% endif %}</h1>
+    </div>
+  </div>
+  <div class="row-gap">
+    {% if verified %}<a class="btn btn-primary" href="{{ url_for('main.campaign_new') }}">{{ icon('plus') }}<span>New campaign</span></a>
+    <a class="btn btn-quiet" href="{{ url_for('main.org_profile', uid=user.id) }}">Public page</a>{% endif %}
+  </div>
+</header>
+{% if not verified %}<p class="warn">Your NGO is not verified yet. An admin must check your registration with the provincial charity authority before you can receive offers, accept cases or publish campaigns.</p>{% endif %}
+
+<div class="dash-tiles">
+  <a class="tile" href="#offers"><span class="stat-n">{{ offers|length }}</span><span class="stat-l">Offers waiting</span></a>
+  <a class="tile" href="#cases"><span class="stat-n">{{ cases|selectattr('status', 'in', ['accepted', 'funding', 'assigned', 'fixed'])|list|length }}</span><span class="stat-l">Active cases</span></a>
+  <a class="tile" href="#campaigns"><span class="stat-n">{{ campaigns|selectattr('status', 'equalto', 'live')|list|length }}</span><span class="stat-l">Live campaigns</span></a>
+  <a class="tile" href="#volunteers"><span class="stat-n">{{ signups|selectattr('status', 'equalto', 'applied')|list|length }}</span><span class="stat-l">Volunteer applications</span></a>
+</div>
+
+<section class="panel" id="offers">
+  <h2>Incoming AI-matched cases</h2>
+  <p class="hint">The agent offers each case to one NGO at a time, best match first. If you decline, it goes to the next eligible NGO.</p>
+  <div class="queue">
+    {% for o in offers %}
+    <div class="qcard">
+      <div class="qcard-head">
+        <span class="mini-thumb cat-bg-{{ group_of(o.category) }}">{{ icon(cat_icon(o.category)) }}</span>
+        <span class="grow"><strong>{{ t('cat.' + o.category) }} · {{ o.place }}</strong><br><small class="muted"><span dir="ltr">{{ o.code }}</span> · reported {{ o.reported|ago }} · offered {{ o.created|ago }}</small></span>
+        {{ level_badge(o) }}
+        <span class="score-big" title="Match score">{{ '%.0f'|format(o.score) }}</span>
+      </div>
+      <ul class="bullets">{% for e in o.explanation|fromjson %}<li>{{ e }}</li>{% endfor %}</ul>
+      <div class="row-gap">
+        <a class="btn btn-primary btn-sm" href="{{ url_for('main.offer_page', oid=o.id) }}">Review and accept</a>
+        {% if o.pdf %}<a class="btn btn-quiet btn-sm" href="{{ url_for('main.case_pdf', code=o.code) }}">{{ icon('file') }}<span>AI case PDF</span></a>{% endif %}
+        <form method="post" action="{{ url_for('main.offer_decline', oid=o.id) }}" class="row-gap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input name="note" maxlength="300" placeholder="Reason (optional)" aria-label="Reason for declining">
+          <button class="btn btn-danger btn-sm">Decline</button>
+        </form>
+      </div>
+    </div>
+    {% else %}<p class="empty">No offers right now.</p>{% endfor %}
+  </div>
+</section>
+
+<section class="panel" id="cases">
+  <h2>Your cases</h2>
+  {% if cases %}
+  <div class="table-wrap"><table class="cases">
+    <thead><tr><th>Case</th><th>Problem</th><th>Status</th><th>Next step</th></tr></thead>
+    <tbody>
+    {% for r in cases %}
+      <tr>
+        <td><a class="code" href="{{ url_for('main.detail', code=r.code) }}" dir="ltr">{{ r.code }}</a></td>
+        <td>{{ t('cat.' + r.category) }} · {{ r.place }}</td>
+        <td>{{ status_badge(r) }}</td>
+        <td>{% if r.status in ('accepted', 'funding') %}
+              <form method="post" action="{{ url_for('main.start_work', code=r.code) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ url_for('main.ngo_portal') }}#cases"><button class="btn btn-soft btn-sm">Mark work started</button></form>
+            {% elif r.status == 'assigned' %}<a class="btn btn-soft btn-sm" href="{{ url_for('main.detail', code=r.code) }}#ngo">Submit resolution</a>
+            {% elif r.status == 'fixed' %}<span class="muted">Waiting for verification</span>
+            {% elif r.status == 'confirmed' %}<span class="muted">Verified</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No cases yet.</p>{% endif %}
+</section>
+
+<section class="panel" id="campaigns">
+  <div class="panel-head"><h2>Campaigns</h2>{% if verified %}<a class="btn btn-quiet btn-sm" href="{{ url_for('main.campaign_new') }}">{{ icon('plus') }}<span>Create your own</span></a>{% endif %}</div>
+  <div class="queue">
+    {% for c in campaigns %}
+    <div class="qcard">
+      <div class="qcard-head">
+        <span class="grow"><strong>{{ c.headline }}</strong><br><small class="muted"><span dir="ltr">{{ c.code }}</span> · {{ t('cat.' + c.category) }} · {{ c.place }}</small></span>
+        <span class="badge cstatus-{{ c.status }}">{{ c.status }}</span>
+      </div>
+      {% if c.review_note and c.status in ('draft', 'rejected') %}<p class="warn">Reviewer: {{ c.review_note }}</p>{% endif %}
+      {% if c.funding_target %}<p class="meter-row"><span>Rs {{ c.raised|rs }} of Rs {{ c.funding_target|rs }} · {{ c.donors }} donor(s)</span><b class="pct">{{ pct(c.raised, c.funding_target) }}%</b></p>
+      <progress class="bar bar-green" max="{{ c.funding_target }}" value="{{ [c.raised, c.funding_target]|min }}"></progress>{% endif %}
+      {% if c.volunteer_target %}<p class="meter-row"><span>{{ c.volunteers }} of {{ c.volunteer_target }} volunteers</span><b class="pct pct-blue">{{ pct(c.volunteers, c.volunteer_target) }}%</b></p>
+      <progress class="bar bar-blue" max="{{ c.volunteer_target }}" value="{{ [c.volunteers, c.volunteer_target]|min }}"></progress>{% endif %}
+      <div class="row-gap">
+        {% if c.status == 'draft' %}<a class="btn btn-primary btn-sm" href="{{ url_for('main.campaign_edit', code=c.code) }}">Edit and submit</a>
+        {% elif c.status == 'submitted' %}<span class="muted">Waiting for a reviewer or admin.</span>
+        {% elif c.status == 'approved' %}
+          <form method="post" action="{{ url_for('main.campaign_publish', code=c.code) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary btn-sm">Publish to the feed</button></form>
+        {% elif c.status == 'live' %}
+          <a class="btn btn-quiet btn-sm" href="{{ url_for('main.campaign', code=c.code) }}">View</a>
+          <form method="post" action="{{ url_for('main.campaign_close', code=c.code) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-quiet btn-sm">Close</button></form>
+        {% endif %}
+        {% if c.status in ('submitted', 'approved', 'rejected', 'closed') %}<a class="btn btn-quiet btn-sm" href="{{ url_for('main.campaign', code=c.code) }}">Preview</a>{% endif %}
+      </div>
+      {% if c.status in ('live', 'closed') %}
+      <details class="more">
+        <summary>Post an update, receipt or resolution evidence</summary>
+        <form method="post" action="{{ url_for('main.campaign_update', code=c.code) }}" enctype="multipart/form-data" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="choice-row">
+            {% for k, label in (('update', 'Progress update'), ('receipt', 'Receipt'), ('evidence', 'Resolution evidence')) %}
+            <label class="choice"><input type="radio" name="kind" value="{{ k }}" {% if loop.first %}checked{% endif %}><span>{{ label }}</span></label>
+            {% endfor %}
+          </div>
+          <label>Text<textarea name="body" maxlength="600" rows="2" required></textarea></label>
+          <div class="row">
+            <label>Photo (required for receipts and evidence)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+            <label>Amount on receipt (Rs)<input name="amount" inputmode="numeric"></label>
+          </div>
+          <div><button class="btn btn-soft btn-sm">Post</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% else %}<p class="empty">No campaigns yet. Accept a matched case, or create your own campaign.</p>{% endfor %}
+  </div>
+</section>
+
+<section class="panel" id="volunteers">
+  <h2>Volunteers</h2>
+  {% if signups %}
+  <div class="table-wrap"><table class="cases">
+    <thead><tr><th>Volunteer</th><th>Campaign</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+    {% for s in signups %}
+    <tr>
+      <td>{{ s.display_name or s.username }}{% if s.qualification %}<br><small class="muted">Qualification: {{ s.qualification }}</small>{% endif %}</td>
+      <td>{{ s.headline|truncate(40) }}<br><small class="muted">{{ s.event_date|eventday }}</small></td>
+      <td>{{ t('role_v.' + s.role) }}{% if s.qualified_only %} <span class="badge level-medium">qualified only</span>{% endif %}</td>
+      <td>{{ t('vstatus.' + s.status) }}{% if s.hours %} · {{ s.hours|num }} h{% endif %}</td>
+      <td>
+        <form method="post" action="{{ url_for('main.signup_decision', sid=s.id) }}" class="row-gap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if s.status == 'applied' %}
+            <button class="btn btn-primary btn-sm" name="action" value="approve">Approve</button>
+            <button class="btn btn-danger btn-sm" name="action" value="decline">Decline</button>
+          {% elif s.status == 'approved' %}
+            <input name="hours" inputmode="decimal" placeholder="Hours" aria-label="Hours" size="4">
+            <button class="btn btn-soft btn-sm" name="action" value="attended">Attended</button>
+            <button class="btn btn-quiet btn-sm" name="action" value="no_show">No-show</button>
+          {% endif %}
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No volunteer registrations yet.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Recent simulated donations</h2>
+  {% if donations %}
+  <ul class="list">{% for d in donations %}<li><span class="grow"><strong>{{ d.headline }}</strong><small>{{ d.created|day(true) }}</small></span><strong dir="ltr">Rs {{ d.amount|rs }}</strong></li>{% endfor %}</ul>
+  <p class="hint">Demo payments only. Donor names are not shown to NGOs.</p>
+  {% else %}<p class="empty">No donations yet.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Availability for new cases</h2>
+  <form method="post" action="{{ url_for('main.ngo_profile_save') }}" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Cases you can run at once<input name="capacity" inputmode="numeric" value="{{ profile.capacity if profile else 3 }}"></label>
+    <label class="check"><input type="checkbox" name="available" value="1" {% if not profile or profile.available %}checked{% endif %}> Taking new cases</label>
+    <button class="btn btn-quiet">Save</button>
+  </form>
+  {% if expertise %}<p class="hint">Expertise used for matching: {% for e in expertise %}{{ t('cat.' + e) }}{% if not loop.last %}, {% endif %}{% endfor %}. An admin maintains your expertise and operating areas.</p>{% endif %}
+</section>
+{% endblock %}

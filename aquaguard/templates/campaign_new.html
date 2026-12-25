@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% from "_campaign_fields.html" import plan_fields with context %}
+{% block title %}New campaign · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-mid{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.ngo_portal') }}">{{ icon('back') }}NGO portal</a>
+<h1>Create your own campaign</h1>
+<p class="lead">For community projects such as cleanups, plantations, bins or welfare drives. It needs approval by a reviewer or admin before it appears in the feed. Do not use campaigns to raise money for work that a government office is responsible for.</p>
+<form method="post" enctype="multipart/form-data" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="panel form">
+    <label>Category
+      <select name="category" required>
+        {% for k in categories %}<option value="{{ k }}" {% if form.get('category') == k %}selected{% endif %}>{{ t('cat.' + k) }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Photos of the place or problem (1 to 4; faces are blurred automatically)<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple required></label>
+    <label>The problem (facts only)<textarea name="problem" rows="3" maxlength="600" required>{{ form.get('problem', '') }}</textarea></label>
+    <label>Action plan<textarea name="plan" rows="3" maxlength="600" required>{{ form.get('plan', '') }}</textarea></label>
+    <label>Place<input name="place" maxlength="80" value="{{ form.get('place', '') }}" required></label>
+    <p class="field-label">Location (click the map)</p>
+    <div id="pickmap" class="map map-pick"></div>
+    <div class="row">
+      <label>Latitude<input name="latitude" id="latitude" value="{{ form.get('latitude', '') }}" required dir="ltr"></label>
+      <label>Longitude<input name="longitude" id="longitude" value="{{ form.get('longitude', '') }}" required dir="ltr"></label>
+    </div>
+  </section>
+  {{ plan_fields(form, [], [], {}, {}, budget_lines, timeline_lines, roles) }}
+  <button class="btn btn-primary btn-block">Create draft</button>
+</form>
+{% endblock %}

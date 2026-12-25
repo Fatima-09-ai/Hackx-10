@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, progress_rows, event_line with context %}
+{% block title %}{{ t('volunteer.title') }} · {{ c.headline }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.campaign', code=c.code) }}">{{ icon('back') }}{{ t('nav.back') }}</a>
+<section class="sheet">
+  <div class="sheet-head">
+    {% if card.photos %}<img class="sheet-thumb" src="{{ url_for('main.campaign_photo', code=c.code, index=0) }}" alt="">{% endif %}
+    <div>
+      <p class="eyebrow">{{ c.org }}</p>
+      <h1>{{ t('volunteer.title') }}</h1>
+      <p class="muted">{{ c.headline }}</p>
+    </div>
+  </div>
+  <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
+  {{ event_line(c) }}
+
+  {% if existing and existing.status not in ('cancelled',) %}
+    <div class="ok">
+      <p><strong>{{ t('volunteer.registered', role=t('role_v.' + existing.role)) }}</strong></p>
+      <p>{{ t('volunteer.status', status=t('vstatus.' + existing.status)) }}</p>
+    </div>
+    {% if existing.status in ('applied', 'approved') %}
+    <form method="post" action="{{ url_for('main.volunteer_cancel', code=c.code) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-quiet">{{ t('volunteer.cancel') }}</button>
+    </form>
+    {% endif %}
+  {% elif not open %}
+    <p class="callout">{{ t('err.volunteer_closed') }}</p>
+  {% else %}
+  <form method="post" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>{{ t('volunteer.choose') }}</h2>
+    <div class="roles">
+      {% for r_ in roles %}
+      <label class="role {% if r_.left == 0 %}is-full{% endif %}">
+        <input type="radio" name="role" value="{{ r_.row.id }}" data-qualified="{{ r_.row.qualified_only }}" {% if r_.left == 0 %}disabled{% endif %} {% if form.get('role') == r_.row.id|string %}checked{% endif %} required>
+        <span class="role-text"><strong>{{ t('role_v.' + r_.row.role) }}</strong><small>{{ t('role_v.' + r_.row.role + '_d') }}</small>
+          {% if r_.row.qualified_only %}<small class="warn">{{ t('volunteer.qualified_only') }}</small>{% endif %}</span>
+        <span class="role-left">{{ t('volunteer.left', n=r_.left, total=r_.row.slots) if r_.left else t('volunteer.full') }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <label id="qualification-wrap">{{ t('volunteer.qualification') }}<textarea name="qualification" rows="2" maxlength="300" placeholder="{{ t('volunteer.qualification_ph') }}">{{ form.get('qualification', '') }}</textarea></label>
+    {% if c.eligibility %}<div><h3>{{ t('volunteer.eligibility') }}</h3><p dir="auto">{{ c.eligibility }}</p></div>{% endif %}
+    <div><h3>{{ t('volunteer.safety') }}</h3><p dir="auto">{{ c.safety or t('volunteer.safety_default') }}</p></div>
+    <label class="check"><input type="checkbox" name="safety" value="1" required> {{ t('volunteer.agree') }}</label>
+    <p class="hint">{{ t('volunteer.approval_note') }}</p>
+    <button class="btn btn-primary btn-block" data-once>{{ icon('users') }}<span>{{ t('volunteer.submit') }}</span></button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, level_badge, status_badge, campaign_post with context %}
+{% block title %}{{ t('nav.explore') }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-wide{% endblock %}
+{% block body %}
+<header class="page-head">
+  <div>
+    <h1>{{ t('explore.title') }}</h1>
+    <p class="lead">{{ t('explore.lead') }}</p>
+  </div>
+  <div class="view-toggle" role="group" aria-label="{{ t('explore.view') }}">
+    <a href="{{ url_for('main.explore', tab=tab or None, view='list', category=f.category or None, level=f.level or None, status=f.status or None, near=request.args.get('near')) }}" {% if view == 'list' %}aria-current="page"{% endif %}>{{ icon('list') }}{{ t('explore.list') }}</a>
+    <a href="{{ url_for('main.explore', tab=tab or None, view='map', category=f.category or None, level=f.level or None, status=f.status or None, near=request.args.get('near')) }}" {% if view == 'map' %}aria-current="page"{% endif %}>{{ icon('map') }}{{ t('explore.map') }}</a>
+  </div>
+</header>
+
+<nav class="pill-nav" aria-label="{{ t('explore.sections') }}">
+  <a href="{{ url_for('main.explore', view=view) }}" {% if not tab %}aria-current="page"{% endif %}>{{ t('explore.all') }}</a>
+  {% for key in ('nearby', 'urgent', 'fundraising', 'volunteer', 'resolved') %}
+    <a href="{{ url_for('main.explore', tab=key, view=view, near=request.args.get('near')) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ t('explore.' + key) }}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == 'nearby' and not near %}
+  <section class="empty-card">
+    {{ icon('locate', 'empty-ic') }}
+    <h2>{{ t('feed.nearby_title') }}</h2>
+    <p>{{ t('feed.nearby_text') }}</p>
+    <button type="button" class="btn btn-primary" data-near-url="{{ url_for('main.explore', tab='nearby', view=view) }}">{{ icon('locate') }}<span>{{ t('feed.use_location') }}</span></button>
+  </section>
+{% endif %}
+
+{% if tab in ('', 'nearby', 'urgent', 'resolved') %}
+<form class="filters" method="get" action="{{ url_for('main.explore') }}">
+  {% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+  <input type="hidden" name="view" value="{{ view }}">
+  {% if request.args.get('near') %}<input type="hidden" name="near" value="{{ request.args.get('near') }}">{% endif %}
+  <label>{{ t('report.category') }}
+    <select name="category">
+      <option value="">{{ t('home.all') }}</option>
+      {% for k in categories %}<option value="{{ k }}" {% if f.category == k %}selected{% endif %}>{{ t('cat.' + k) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ t('home.level') }}
+    <select name="level">
+      <option value="">{{ t('home.all') }}</option>
+      {% for l in levels %}<option value="{{ l }}" {% if f.level == l %}selected{% endif %}>{{ t('level.' + l) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ t('home.status') }}
+    <select name="status">
+      <option value="">{{ t('home.all') }}</option>
+      {% for s in allowed %}<option value="{{ s }}" {% if f.status == s %}selected{% endif %}>{{ t('status.' + s) }}</option>{% endfor %}
+    </select>
+  </label>
+  <button class="btn btn-quiet">{{ t('home.apply') }}</button>
+</form>
+{% endif %}
+
+{% if view == 'map' %}
+<section class="card">
+  <div id="map" class="map" data-api="{{ url_for('main.api_reports') }}{% if api_args %}?{{ api_args }}{% endif %}" data-campaigns="{{ url_for('main.api_campaigns') }}" {% if near %}data-near="{{ near[0] }},{{ near[1] }}"{% endif %}></div>
+  <ul class="legend">
+    <li><i class="dot dot-high"></i>{{ t('legend.high') }}</li>
+    <li><i class="dot dot-medium"></i>{{ t('legend.medium') }}</li>
+    <li><i class="dot dot-other"></i>{{ t('legend.other') }}</li>
+    <li><i class="dot dot-confirmed"></i>{{ t('legend.confirmed') }}</li>
+    <li><i class="dot dot-campaign"></i>{{ t('legend.campaign') }}</li>
+  </ul>
+  <p class="note">{{ t('home.map_note') }}</p>
+</section>
+{% endif %}
+
+{% if camp_cards %}
+<section>
+  <h2>{{ t('explore.campaigns') }} <span class="muted">({{ camp_cards|length }})</span></h2>
+  <div class="grid-cards">
+    {% for card in camp_cards %}{{ campaign_post(card) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if tab in ('', 'nearby', 'urgent', 'resolved') %}
+<section>
+  <h2>{{ t('explore.cases') }} <span class="muted">({{ cases|length }})</span></h2>
+  {% if cases %}
+  <div class="case-cards">
+    {% for r in cases %}
+    <a class="case-card" href="{{ url_for('main.detail', code=r.code) }}">
+      {% if r.photo and r.photo_public %}<img src="{{ url_for('main.photo', code=r.code, which='before') }}" alt="" loading="lazy">
+      {% else %}<span class="mini-thumb cat-bg-{{ group_of(r.category) }}">{{ icon(cat_icon(r.category)) }}</span>{% endif %}
+      <span class="grow">
+        <strong>{{ t('cat.' + r.category) }} · {{ r.place }}</strong>
+        <small><span dir="ltr">{{ r.code }}</span> · {{ r.created|ago }}</small>
+        <span class="row-gap">{{ status_badge(r) }} {{ level_badge(r) }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}<p class="empty">{{ t('home.empty') }}</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

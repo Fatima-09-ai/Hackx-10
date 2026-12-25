@@ -4,4 +4,6 @@ numpy>=1.26
 scikit-learn>=1.4
 joblib>=1.3
 opencv-python-headless>=4.9,<5   # 4.x still ships the face detector files
+fpdf2>=2.7                       # case report PDFs
+anthropic>=0.40                  # optional: Claude analysis when ANTHROPIC_API_KEY is set
 pytest>=8.0

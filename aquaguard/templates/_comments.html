@@ -1,0 +1,35 @@
+{% from "_macros.html" import icon, avatar with context %}
+{% macro comments_panel(comments, comment_target, comment_id) -%}
+<section class="panel" id="comments">
+  <h2>{{ t('comments.title') }} <span class="muted">({{ comments|length }})</span></h2>
+  <div class="comments">
+    {% for c in comments %}
+    <div class="comment {% if c.hidden %}comment-hidden{% endif %}">
+      {{ avatar(c.org or c.display_name or c.username, c.user_id, 'sm') }}
+      <div class="comment-body">
+        <span class="comment-meta"><strong>{{ c.org or c.display_name or c.username }}</strong>{% if c.role == 'ngo' %} · {{ t('post.ngo') }}{% endif %} · {{ c.created|ago }}{% if c.hidden %} · hidden{% endif %}</span>
+        <p dir="auto">{{ c.body }}</p>
+        {% if is_staff %}
+        <form method="post" action="{{ url_for('main.hide_comment', cid=c.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+          <button class="link-btn">{{ 'Show again' if c.hidden else 'Hide comment' }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+      <p class="muted">{{ t('comments.none') }}</p>
+    {% endfor %}
+  </div>
+  {% if user %}
+  <form method="post" action="{{ url_for('main.comment', target=comment_target, tid=comment_id) }}" class="form compact">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+    <label class="sr-only" for="comment-body">{{ t('comments.add') }}</label>
+    <textarea id="comment-body" name="body" maxlength="500" rows="2" placeholder="{{ t('comments.placeholder') }}" required></textarea>
+    <div><button class="btn btn-soft btn-sm">{{ t('comments.post') }}</button></div>
+  </form>
+  {% else %}
+  <p class="hint"><a href="{{ url_for('main.login', next=request.full_path.rstrip('?')) }}">{{ t('nav.signin') }}</a> {{ t('comments.signin') }}</p>
+  {% endif %}
+</section>
+{%- endmacro %}

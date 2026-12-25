@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ t('credits.title') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<h1>{{ t('credits.title') }}</h1>
+<section class="card">
+  <p>{{ t('credits.lead') }}</p>
+  <ul class="credits">
+    {% for key, c in items.items() %}
+      <li dir="ltr"><strong>{{ c.title }}</strong> by {{ c.artist }}, <a href="{{ c.license_url }}" rel="noopener">{{ c.license }}</a>, via <a href="{{ c.source }}" rel="noopener">Wikimedia Commons</a>. Resized.</li>
+    {% endfor %}
+  </ul>
+  <p class="hint">{{ t('credits.illustrative') }}</p>
+</section>
+<section class="card">
+  <h2>{{ t('credits.software') }}</h2>
+  <ul class="credits" dir="ltr">
+    <li>Leaflet 1.9.4 (BSD-2-Clause) and map data © OpenStreetMap contributors (ODbL).</li>
+    <li>Inter typeface by The Inter Project Authors (SIL Open Font License 1.1).</li>
+    <li>Flask, Pillow, NumPy, scikit-learn, OpenCV, fpdf2.</li>
+  </ul>
+</section>
+{% endblock %}

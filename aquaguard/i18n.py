@@ -267,3 +267,9 @@ def translate(lang, key, **params):
     else:
         text = entry.get(lang) or entry["en"]
     return text.format(**params) if params else text
+
+
+# Text for the social feed, campaigns, volunteering and the AI workflow.
+from .i18n_extra import T_EXTRA  # noqa: E402
+
+T.update(T_EXTRA)

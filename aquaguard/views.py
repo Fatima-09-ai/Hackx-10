@@ -1,4 +1,10 @@
-"""All pages and the case workflow."""
+"""Core pages: reporting, case pages, the case workflow, sign-in.
+
+The social feed, campaigns, donations and volunteering are in social.py; the NGO
+portal, authority actions and admin dashboard are in portal.py. All register on
+the same blueprint ("main").
+"""
+import io
 import json
 import math
 import re
@@ -8,19 +14,28 @@ from datetime import datetime, timedelta
 
 from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, send_from_directory, session, url_for)
+from PIL import Image
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import risk, vision
+from . import agent, ai, risk, vision
+from .categories import AUTHORITIES, CATEGORIES
 from .db import get_db, now, setting
 from .i18n import LANGS, translate
-from .security import (ACTIONS, PUBLIC_ACTIONS, broken_at, is_staff, is_verified_ngo,
+from .security import (ACTIONS, PUBLIC_ACTIONS, is_staff, is_verified_ngo,
                        limiter, log, need, voter_id)
 
 bp = Blueprint("main", __name__)
 
-OPEN = ("new", "reviewed", "assigned", "fixed")
-PUBLIC_STATUSES = ("reviewed", "assigned", "fixed", "confirmed")
-STEPS = ("new", "reviewed", "assigned", "fixed", "confirmed")
+OPEN = ("new", "analyzed", "reviewed", "matched", "accepted", "funding", "authority", "assigned", "fixed")
+PUBLIC_STATUSES = ("reviewed", "matched", "accepted", "funding", "authority", "assigned", "fixed", "confirmed")
+IN_PROGRESS = ("reviewed", "matched", "accepted", "funding", "authority", "assigned", "fixed")
+# Lifecycle shown on a case page, by route. "campaign" is complete once a campaign is approved.
+LIFECYCLES = {
+    "ngo": ("new", "analyzed", "reviewed", "matched", "accepted", "campaign", "funding",
+            "assigned", "fixed", "confirmed"),
+    "gov": ("new", "analyzed", "reviewed", "authority", "assigned", "fixed", "confirmed"),
+    "open": ("new", "analyzed", "reviewed", "assigned", "fixed", "confirmed"),
+}
 CAUSES = ("pipe", "rain", "sewage", "unclear")
 LEVELS = ("high", "medium", "low", "unflagged", "unknown")
 LEVEL_RANK = {"high": 0, "medium": 1, "low": 2, "unflagged": 2, "unknown": 3}
@@ -39,9 +54,21 @@ def t(key, **params):
     return translate(g.get("lang", "en"), key, **params)
 
 
+def wants_json():
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+def back_to(default):
+    """Redirect target from a form's 'next' field, if it is a local path."""
+    nxt = request.form.get("next") or request.args.get("next") or ""
+    if nxt.startswith("/") and not nxt.startswith("//"):
+        return nxt
+    return default
+
+
 # ----------------------------------------------------------- form input
 def number(name, low, high, label, cast=float, required=False):
-    raw = request.form.get(name, "").strip()
+    raw = request.form.get(name, "").strip().replace(",", "")
     if not raw:
         if required:
             raise FormError(t("err.number", name=label, low=f"{low:,}", high=f"{high:,}"))
@@ -62,15 +89,15 @@ def text(name, limit, error, required=False):
     return value
 
 
-def readings(prefix=""):
+def readings(prefix="", required=True):
     """Read pH, TDS, turbidity and field test from the form (optionally prefixed)."""
     ph = number(prefix + "ph", 0, 14, "pH")
     tds = number(prefix + "tds", 0, 100_000, "TDS")
     turbidity = number(prefix + "turbidity", 0, 10_000, t("report.turbidity"))
-    field_test = request.form.get(prefix + "field_test", "none")
+    field_test = request.form.get(prefix + "field_test", "none") or "none"
     if field_test not in risk.FIELD_TESTS:
         raise FormError(t("err.choice"))
-    if field_test == "none" and ph is None and tds is None and turbidity is None:
+    if required and field_test == "none" and ph is None and tds is None and turbidity is None:
         raise FormError(t("err.need_reading"))
     return ph, tds, turbidity, field_test
 
@@ -80,38 +107,72 @@ def read_photo(field):
     return file.read() if file and file.filename else b""
 
 
+def save_photo(blob, lat=None, lng=None):
+    try:
+        return vision.save_upload(blob, current_app.config["UPLOADS"], lat, lng)
+    except vision.BadImage:
+        raise FormError(t("err.bad_photo")) from None
+
+
+def unique_code(prefix, table):
+    db = get_db()
+    for _ in range(20):
+        code = prefix + secrets.token_hex(3).upper()
+        if not db.execute(f"SELECT 1 FROM {table} WHERE code=?", (code,)).fetchone():
+            return code
+    raise RuntimeError("could not make a unique code")
+
+
 # ------------------------------------------------------------- reports
 def get_report(code):
     r = get_db().execute(
         """SELECT r.*, u.org AS ngo_org, u.reg_no, u.authority, u.payment_info,
-                  u.verified_at AS ngo_verified_at
-           FROM reports r LEFT JOIN users u ON u.id = r.ngo_id WHERE r.code = ?""",
+                  u.verified_at AS ngo_verified_at,
+                  rep.display_name AS reporter_name, rep.username AS reporter_username
+           FROM reports r LEFT JOIN users u ON u.id = r.ngo_id
+           LEFT JOIN users rep ON rep.id = r.user_id WHERE r.code = ?""",
         (code.strip().upper(),)).fetchone()
     if r is None:
         abort(404)
     return r
 
 
+def offered_to_me(r):
+    if not (g.get("user") and g.user["role"] == "ngo"):
+        return None
+    return get_db().execute("SELECT * FROM offers WHERE report_id=? AND ngo_id=? AND status='offered'",
+                            (r["id"], g.user["id"])).fetchone()
+
+
+def responsible(r):
+    """The NGO or authority account that must act on this case now."""
+    u = g.get("user")
+    if not u:
+        return False
+    return bool((r["ngo_id"] and r["ngo_id"] == u["id"]) or (r["authority_id"] and r["authority_id"] == u["id"]))
+
+
 def privileged(r):
-    """Staff and the assigned NGO see exact locations and private photos."""
-    return is_staff() or bool(g.user and r["ngo_id"] and r["ngo_id"] == g.user["id"])
+    """Staff, the assigned NGO or authority, and an NGO with a live offer see exact
+    locations, private photos and the full AI analysis."""
+    return is_staff() or responsible(r) or bool(offered_to_me(r))
 
 
 def spot(r):
-    """Public pins are rounded: ~100 m for leaks, ~1 km for water sources (homes)."""
+    """Public pins are rounded: ~100 m for leaks and street problems, ~1 km for water
+    sources (often at homes)."""
     if privileged(r):
         return r["lat"], r["lng"]
-    digits = 3 if r["kind"] == "leak" else 2
+    digits = 2 if r["kind"] == "quality" else 3
     return round(r["lat"], digits), round(r["lng"], digits)
 
 
-def open_nearby(kind, lat, lng, metres, exclude=None):
-    """Open reports of this kind within `metres`, nearest first, as (distance, row)."""
+def open_nearby(category, lat, lng, metres, exclude=None):
+    """Open reports of this category within `metres`, nearest first, as (distance, row)."""
     rows = get_db().execute(
-        f"SELECT * FROM reports WHERE kind=? AND status IN ({','.join('?' * len(OPEN))})",
-        (kind, *OPEN)).fetchall()
-    found = [(vision.distance_m(lat, lng, r["lat"], r["lng"]), r) for r in rows
-             if r["id"] != exclude]
+        f"SELECT * FROM reports WHERE category=? AND status IN ({','.join('?' * len(OPEN))})",
+        (category, *OPEN)).fetchall()
+    found = [(vision.distance_m(lat, lng, r["lat"], r["lng"]), r) for r in rows if r["id"] != exclude]
     return sorted([(d, r) for d, r in found if d <= metres], key=lambda x: x[0])
 
 
@@ -121,13 +182,15 @@ def show_reasons(raw):
 
 def filters():
     args = request.args
-    f = {"kind": args.get("kind", ""), "level": args.get("level", ""),
-         "status": args.get("status", "")}
-    if f["kind"] not in ("", "leak", "quality"):
+    f = {"category": args.get("category", ""), "level": args.get("level", ""),
+         "status": args.get("status", ""), "kind": args.get("kind", "")}
+    if f["category"] not in ("",) + tuple(CATEGORIES):
+        f["category"] = ""
+    if f["kind"] not in ("", "leak", "quality", "issue"):
         f["kind"] = ""
     if f["level"] not in ("",) + LEVELS:
         f["level"] = ""
-    allowed = ("new",) + PUBLIC_STATUSES if is_staff() else PUBLIC_STATUSES
+    allowed = ("new", "analyzed") + PUBLIC_STATUSES if is_staff() else PUBLIC_STATUSES
     if f["status"] not in ("",) + allowed:
         f["status"] = ""
     return f, allowed
@@ -136,8 +199,8 @@ def filters():
 def visible_cases(f, allowed):
     sql = f"SELECT * FROM reports WHERE status IN ({','.join('?' * len(allowed))})"
     params = list(allowed)
-    for col in ("kind", "level", "status"):
-        if f[col]:
+    for col in ("category", "kind", "level", "status"):
+        if f.get(col):
             sql += f" AND {col}=?"
             params.append(f[col])
     rows = get_db().execute(sql, params).fetchall()
@@ -146,58 +209,67 @@ def visible_cases(f, allowed):
 
 
 def move(r, expected, action, detail="", **values):
-    """Change a case only from the expected status, so two people cannot both act."""
+    """Change a case only from the expected status(es), so two people cannot both act."""
+    expected = (expected,) if isinstance(expected, str) else tuple(expected)
     cols = ",".join(f"{k}=?" for k in values)
-    done = get_db().execute(f"UPDATE reports SET {cols} WHERE id=? AND status=?",
-                            (*values.values(), r["id"], expected)).rowcount
+    done = get_db().execute(
+        f"UPDATE reports SET {cols} WHERE id=? AND status IN ({','.join('?' * len(expected))})",
+        (*values.values(), r["id"], *expected)).rowcount
     if not done:
         abort(409, "This case has already moved on. Reload it to see the current status.")
     log(action, r["code"], detail)
     get_db().commit()
 
 
-# ------------------------------------------------------------ public
-@bp.get("/")
-def home():
-    f, allowed = filters()
-    rows = visible_cases(f, allowed)
-    counts = get_db().execute(
-        """SELECT SUM(status IN ('reviewed','assigned','fixed')) AS open,
-                  SUM(status IN ('reviewed','assigned','fixed') AND level='high') AS high,
-                  SUM(status='new') AS review,
-                  SUM(status='confirmed') AS done FROM reports""").fetchone()
-    stats = {k: counts[k] or 0 for k in ("open", "high", "review", "done")}
-    return render_template("home.html", rows=rows, stats=stats, f=f, allowed=allowed,
-                           levels=LEVELS, query=request.query_string.decode())
+def lifecycle(r, campaign=None):
+    """(route steps, index of the current step) for the progress bar."""
+    route = r["route"] or ("open" if r["status"] not in ("new", "analyzed") else "ngo")
+    steps = LIFECYCLES[route]
+    status = r["status"]
+    if status in ("rejected", "merged"):
+        return steps, -1
+    key = status
+    if route == "ngo" and status == "accepted" and campaign and campaign["status"] in ("approved", "live", "closed"):
+        key = "campaign"
+    if key not in steps:
+        # Legacy or skipped steps: show the nearest step reached.
+        key = {"matched": "reviewed", "accepted": "reviewed", "funding": "reviewed",
+               "authority": "reviewed"}.get(key, "reviewed")
+    index = steps.index(key)
+    if status == "confirmed":
+        index = len(steps)          # everything done
+    return steps, index
 
 
-@bp.get("/api/reports")
-def api_reports():
-    f, allowed = filters()
-    out = []
-    for r in visible_cases(f, allowed):
-        lat, lng = spot(r)
-        out.append({"code": r["code"], "kind": r["kind"], "kind_text": t("kind." + r["kind"]),
-                    "place": r["place"], "level": r["level"],
-                    "level_text": t("level." + r["level"]), "status": r["status"],
-                    "status_text": t("status." + r["status"]), "lat": lat, "lng": lng,
-                    "url": url_for("main.detail", code=r["code"])})
-    return jsonify(out)
+# --------------------------------------------------------------- report
+def category_from_form():
+    cat = request.form.get("category", "")
+    if cat in CATEGORIES:
+        return cat
+    kind = request.form.get("kind")
+    if kind == "quality":
+        return "contamination"
+    if kind == "leak":
+        return "water_leak"
+    if cat:
+        raise FormError(t("err.kind"))
+    scores = ai.text_scores(request.form.get("description", ""))
+    return max(scores, key=scores.get) if scores else "water_leak"
 
 
 @bp.route("/report", methods=["GET", "POST"])
 def report():
     if request.method == "GET":
-        return render_template("report.html", form={})
+        return render_template("report.html", form={}, categories=CATEGORIES,
+                               chosen=request.args.get("category", ""))
     key = ("report", request.remote_addr)
     if limiter().blocked(key, 3600, 20):
         flash(t("err.too_many"), "bad")
-        return render_template("report.html", form=request.form), 429
+        return render_template("report.html", form=request.form, categories=CATEGORIES, chosen=""), 429
     db = get_db()
     try:
-        kind = request.form.get("kind")
-        if kind not in ("leak", "quality"):
-            raise FormError(t("err.kind"))
+        category = category_from_form()
+        info = CATEGORIES[category]
         try:
             lat = number("latitude", *PAKISTAN["lat"], "lat", required=True)
             lng = number("longitude", *PAKISTAN["lng"], "lng", required=True)
@@ -206,32 +278,37 @@ def report():
         place = text("place", 80, t("err.place"), required=True)
         description = text("description", 500, t("err.description"))
         blob = read_photo("photo")
+        ph, tds, turbidity, field_test = readings(required=False)
+        has_reading = field_test != "none" or any(v is not None for v in (ph, tds, turbidity))
+        kind = info["kind"]
+        if category == "hand_pump" and has_reading:
+            kind = "quality"
         values = dict(source_type=None, ph=None, tds=None, turbidity=None, field_test=None,
                       spread=None, blocked=None)
-        nearby = open_nearby(kind, lat, lng, DUPLICATE_METRES)
+        nearby = open_nearby(category, lat, lng, DUPLICATE_METRES)
         if kind == "quality":
-            source_type = request.form.get("source_type", "")
+            source_type = request.form.get("source_type") or ("hand_pump" if category == "hand_pump" else "other")
             if source_type not in risk.SOURCE_TYPES:
                 raise FormError(t("err.choice"))
-            ph, tds, turbidity, field_test = readings()
+            if not has_reading and not blob:
+                raise FormError(t("err.need_reading"))
             level, reasons = risk.screen_water(ph, tds, turbidity, field_test)
-            values.update(source_type=source_type, ph=ph, tds=tds, turbidity=turbidity,
-                          field_test=field_test)
+            values.update(source_type=source_type, ph=ph, tds=tds, turbidity=turbidity, field_test=field_test)
         else:
             if not blob:
                 raise FormError(t("err.photo_needed"))
-            spread = number("spread", 1, 3, t("report.spread"), int, required=True)
+            spread = number("spread", 1, 3, t("report.spread"), int) or 1
             blocked = int(request.form.get("blocked") == "1")
-            level, reasons, _score = risk.score_leak(spread, blocked, len(nearby))
+            if kind == "leak":
+                level, reasons, _score = risk.score_leak(spread, blocked, len(nearby))
+            else:
+                level, reasons, _score = risk.score_issue(spread, blocked, len(nearby),
+                                                          ai.hazards_in(description))
             values.update(spread=spread, blocked=blocked)
-        photo = {}
-        clues = []
+        photo, clues = {}, []
         ai_label = ai_conf = None
         if blob:
-            try:
-                photo = vision.save_upload(blob, current_app.config["UPLOADS"], lat, lng)
-            except vision.BadImage:
-                raise FormError(t("err.bad_photo")) from None
+            photo = save_photo(blob, lat, lng)
             clues = photo["clues"]
             for other in db.execute("SELECT code, photo_hash FROM reports WHERE photo_hash IS NOT NULL"):
                 if vision.hash_gap(photo["hash"], other["photo_hash"]) <= vision.SAME_PHOTO_GAP:
@@ -240,31 +317,91 @@ def report():
                 ai_label, ai_conf = vision.detect_water(current_app.config["UPLOADS"] / photo["name"])
         dup_of = nearby[0][1]["id"] if nearby else None
         if nearby:
-            clues.append(f"Possible duplicate: report {nearby[0][1]['code']} is "
-                         f"{nearby[0][0]:.0f} m away.")
+            clues.append(f"Possible duplicate: report {nearby[0][1]['code']} is {nearby[0][0]:.0f} m away.")
     except FormError as err:
         flash(str(err), "bad")
-        return render_template("report.html", form=request.form), 400
+        return render_template("report.html", form=request.form, categories=CATEGORIES, chosen=""), 400
 
-    for _ in range(10):
-        code = "AG-" + secrets.token_hex(3).upper()
-        if not db.execute("SELECT 1 FROM reports WHERE code=?", (code,)).fetchone():
-            break
-    db.execute(
-        """INSERT INTO reports(code, created, kind, lat, lng, place, description, source_type,
+    code = unique_code("AG-", "reports")
+    user_id = g.user["id"] if g.get("user") else None
+    anonymous = int(bool(user_id) and request.form.get("anonymous") == "1")
+    cur = db.execute(
+        """INSERT INTO reports(code, created, kind, category, lat, lng, place, description, source_type,
              photo, photo_pub, photo_hash, faces, clues, ai_label, ai_conf, ph, tds, turbidity,
-             field_test, spread, blocked, level, reasons, dup_of)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (code, now(), kind, lat, lng, place, description, values["source_type"],
+             field_test, spread, blocked, level, reasons, dup_of, user_id, anonymous)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (code, now(), kind, category, lat, lng, place, description, values["source_type"],
          photo.get("name"), photo.get("pub_name"), photo.get("hash"), photo.get("faces"),
          json.dumps(clues), ai_label, ai_conf, values["ph"], values["tds"], values["turbidity"],
          values["field_test"], values["spread"], values["blocked"], level,
-         json.dumps(reasons), dup_of))
-    log("submitted", code, f"{kind}, {level}")
+         json.dumps(reasons), dup_of, user_id, anonymous))
+    log("submitted", code, f"{category}, {level}")
     db.commit()
     limiter().add(key)
+    agent.start("intake", report_id=cur.lastrowid)
     flash(t("ok.received", code=code), "good")
     return redirect(url_for("main.detail", code=code))
+
+
+@bp.post("/api/suggest")
+def api_suggest():
+    """AI category suggestion while the citizen fills in the form (local engine, fast)."""
+    key = ("suggest", request.remote_addr)
+    if limiter().blocked(key, 3600, 120):
+        return jsonify({"error": "too many"}), 429
+    limiter().add(key)
+    text_in = request.form.get("description", "")[:500]
+    scores = {k: float(v) for k, v in ai.text_scores(text_in).items()}
+    notes = []
+    blob = read_photo("photo")
+    if blob:
+        try:
+            with Image.open(io.BytesIO(blob), formats=("JPEG", "PNG", "WEBP")) as img:
+                tmp = io.BytesIO()
+                vision.to_rgb(img).save(tmp, "JPEG")
+            tmp.seek(0)
+            cues, boosts = ai.photo_cues(tmp)
+            for k, v in boosts.items():
+                scores[k] = scores.get(k, 0) + v
+            notes = cues
+        except Exception:  # a bad photo just means no photo cues
+            pass
+    if not scores:
+        return jsonify({"category": None})
+    best = max(scores, key=scores.get)
+    confidence = round(min(0.9, 0.35 + 0.12 * scores[best]), 2)
+    return jsonify({"category": best, "label": t("cat." + best), "confidence": confidence,
+                    "text": t("report.ai_suggests", category=t("cat." + best), pct=f"{confidence:.0%}"),
+                    "notes": notes[:2]})
+
+
+@bp.get("/api/reports")
+def api_reports():
+    f, allowed = filters()
+    out = []
+    for r in visible_cases(f, allowed):
+        lat, lng = spot(r)
+        out.append({"code": r["code"], "kind": r["kind"], "category": r["category"],
+                    "kind_text": t("cat." + r["category"]), "place": r["place"], "level": r["level"],
+                    "level_text": t("level." + r["level"]), "status": r["status"],
+                    "status_text": t("status." + r["status"]), "lat": lat, "lng": lng,
+                    "url": url_for("main.detail", code=r["code"])})
+    return jsonify(out)
+
+
+@bp.get("/api/r/<code>/agent")
+def api_agent(code):
+    """Real workflow progress for the case page (polled while steps are running)."""
+    r = get_report(code)
+    priv = privileged(r)
+    phases = []
+    for phase, steps in agent.steps_for(get_db(), report_id=r["id"]):
+        phases.append({"phase": phase, "steps": [
+            {"step": s["step"], "status": s["status"], "label": t("agent." + s["step"]),
+             "status_text": t("agent.s_" + s["status"]), "summary": s["summary"] if priv else None}
+            for s in steps]})
+    running = any(s["status"] in ("pending", "running") for p in phases for s in p["steps"])
+    return jsonify({"status": r["status"], "running": running, "phases": phases})
 
 
 @bp.get("/track")
@@ -287,28 +424,32 @@ def set_lang(code):
     return redirect(back)
 
 
+# ---------------------------------------------------------- case page
 @bp.get("/r/<code>")
 def detail(code):
+    from .social import comments_for, counts_for, my_reactions
     r = get_report(code)
     db = get_db()
     priv = privileged(r)
     followup_days = setting("followup_days")
+    analysis = json.loads(r["analysis"]) if r["analysis"] else {}
+    campaign = db.execute("SELECT * FROM campaigns WHERE report_id=? ORDER BY id DESC LIMIT 1",
+                          (r["id"],)).fetchone()
+    steps, step_index = lifecycle(r, campaign)
     data = {
         "r": r, "priv": priv, "spot": spot(r), "reasons": show_reasons(r["reasons"]),
         "steps": [t(k) for k in risk.NEXT_STEPS.get(r["level"], [])] if r["kind"] == "quality" else [],
-        "step_index": STEPS.index(r["status"]) if r["status"] in STEPS else -1,
-        "STEPS": STEPS, "causes": CAUSES,
+        "life": steps, "life_index": step_index, "causes": CAUSES, "analysis": analysis,
+        "campaign": campaign, "categories": CATEGORIES, "AUTHORITIES": AUTHORITIES,
+        "public_states": PUBLIC_STATUSES,
     }
-    # Retest after a fix (water sources)
     retest = json.loads(r["retest"]) if r["retest"] else None
     if retest:
         retest["reasons_text"] = [t(k, **p) for k, p in retest["reasons"]]
     data["retest"] = retest
-    # Pledges
     p = db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM pledges "
                    "WHERE report_id=?", (r["id"],)).fetchone()
     data["pledges"] = {"n": p["n"], "total": p["total"]}
-    # Follow-up
     opens = None
     if r["confirmed_at"]:
         opens = datetime.fromisoformat(r["confirmed_at"]) + timedelta(days=followup_days)
@@ -318,35 +459,47 @@ def detail(code):
     data["followup"] = {"opens": opens.isoformat(timespec="seconds") if opens else None,
                         "open": bool(r["status"] == "confirmed" and opens and datetime.now() >= opens),
                         "working": votes.get("working", 0), "returned": votes.get("returned", 0)}
-    # Timeline
     shown = PUBLIC_ACTIONS if not priv else tuple(ACTIONS)
     data["timeline"] = db.execute(
         f"SELECT * FROM audit WHERE code=? AND action IN ({','.join('?' * len(shown))}) ORDER BY id",
         (r["code"], *shown)).fetchall()
     data["ACTIONS"], data["PUBLIC_ACTIONS"] = ACTIONS, PUBLIC_ACTIONS
-    # Merge links
     data["merged_into"] = None
     if r["merged_into"]:
         data["merged_into"] = db.execute("SELECT code FROM reports WHERE id=?",
                                          (r["merged_into"],)).fetchone()["code"]
-    # Staff-only information
+    data["agent"] = agent.steps_for(db, report_id=r["id"])
+    data["agent_running"] = any(s["status"] in ("pending", "running") for _, ss in data["agent"] for s in ss)
+    data["offers"] = db.execute("SELECT o.*, u.org FROM offers o JOIN users u ON u.id=o.ngo_id "
+                                "WHERE o.report_id=? ORDER BY o.id", (r["id"],)).fetchall() if priv else []
+    data["my_offer"] = offered_to_me(r)
+    data["updates"] = db.execute(
+        "SELECT up.*, u.org FROM updates up JOIN users u ON u.id=up.author_id WHERE up.report_id=? "
+        "OR (up.campaign_id IS NOT NULL AND up.campaign_id=?) ORDER BY up.id DESC",
+        (r["id"], campaign["id"] if campaign else -1)).fetchall()
     if priv:
         data["clues"] = json.loads(r["clues"])
         data["card"] = vision.model_card()
         data["model_ready"] = vision.model_ready()
         data["blur_ready"] = vision.face_blur_available()
-        data["candidates"] = open_nearby(r["kind"], r["lat"], r["lng"], MERGE_SEARCH_METRES,
-                                         exclude=r["id"]) if r["status"] == "new" else []
+        data["candidates"] = open_nearby(r["category"], r["lat"], r["lng"], MERGE_SEARCH_METRES,
+                                         exclude=r["id"]) if r["status"] in ("new", "analyzed") else []
     role = g.user["role"] if g.user else None
+    admin_for_authority = role == "admin" and r["route"] == "gov" and not r["authority_id"]
     data["can"] = {
-        "review": role == "reviewer" and r["status"] == "new",
+        "review": role == "reviewer" and r["status"] in ("new", "analyzed"),
         "claim": is_verified_ngo() and r["status"] == "reviewed",
         "claim_blocked": role == "ngo" and not is_verified_ngo() and r["status"] == "reviewed",
-        "fix": role == "ngo" and r["ngo_id"] == g.user["id"] and r["status"] == "assigned",
+        "start": r["status"] in ("accepted", "funding", "authority") and (responsible(r) or admin_for_authority),
+        "fix": r["status"] == "assigned" and (responsible(r) or admin_for_authority),
         "recheck": role == "reviewer" and r["status"] == "fixed",
-        "pledge": r["status"] == "assigned",
         "vote": data["followup"]["open"],
+        "pdf": bool(r["pdf"]) and priv,
+        "pledge": r["status"] == "assigned" and bool(r["ngo_id"]) and not campaign,
     }
+    data["counts"] = counts_for("report", [r["id"]]).get(r["id"], {})
+    data["mine"] = my_reactions("report", [r["id"]]).get(r["id"], set())
+    data["comments"] = comments_for("report", r["id"]) if r["status"] in PUBLIC_STATUSES else []
     return render_template("detail.html", **data)
 
 
@@ -369,9 +522,11 @@ def photo(code, which):
 
 @bp.post("/r/<code>/pledge")
 def pledge(code):
+    """Simulated pledge on a claimed case that has no campaign (the original flow)."""
     r = get_report(code)
     key = ("pledge", request.remote_addr)
-    if r["status"] != "assigned":
+    has_campaign = get_db().execute("SELECT 1 FROM campaigns WHERE report_id=?", (r["id"],)).fetchone()
+    if r["status"] != "assigned" or not r["ngo_id"] or has_campaign:
         flash(t("err.pledge_closed"), "bad")
     elif limiter().blocked(key, 3600, 30):
         flash(t("err.too_many"), "bad")
@@ -426,6 +581,11 @@ def followup(code):
 
 
 # ------------------------------------------------------------ accounts
+def home_for(user):
+    return {"admin": "main.admin", "reviewer": "main.work", "authority": "main.work",
+            "ngo": "main.ngo_portal"}.get(user["role"], "main.home")
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -439,24 +599,64 @@ def login():
         ok = check_password_hash(user["pw"] if user else current_app.config["DUMMY_HASH"],
                                  request.form.get("password", ""))
         if user and ok:
-            lang = session.get("lang")
-            session.clear()
-            if lang:
-                session["lang"] = lang
-            session.permanent = True
-            session["uid"] = user["id"]
+            start_session(user)
             log("signin", actor=user["username"])
             db.commit()
             nxt = request.args.get("next", "")
             if nxt.startswith("/") and not nxt.startswith("//"):
                 return redirect(nxt)
-            return redirect(url_for("main.admin" if user["role"] == "admin" else "main.work"))
+            return redirect(url_for(home_for(user)))
         for k in keys:
             limiter().add(k)
         log("signin_failed", detail=name, actor="public")
         db.commit()
-        flash("Username or password is wrong.", "bad")
+        flash(t("err.signin"), "bad")
     return render_template("login.html")
+
+
+def start_session(user):
+    lang = session.get("lang")
+    session.clear()
+    if lang:
+        session["lang"] = lang
+    session.permanent = True
+    session["uid"] = user["id"]
+
+
+@bp.route("/signup", methods=["GET", "POST"])
+def signup():
+    if request.method == "POST":
+        db = get_db()
+        key = ("signup", request.remote_addr)
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        display = request.form.get("display_name", "").strip()[:60]
+        city = request.form.get("city", "").strip()[:60]
+        problem = None
+        if limiter().blocked(key, 3600, 10):
+            problem = t("err.too_many")
+        elif not USERNAME.match(username):
+            problem = t("err.username")
+        elif len(password) < 10:
+            problem = t("err.password")
+        elif not display:
+            problem = t("err.display_name")
+        elif db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+            problem = t("err.username_taken")
+        if problem:
+            flash(problem, "bad")
+            return render_template("signup.html", form=request.form), 400
+        cur = db.execute("INSERT INTO users(username, pw, role, display_name, city, created) "
+                         "VALUES(?,?,?,?,?,?)",
+                         (username, generate_password_hash(password), "citizen", display, city or None, now()))
+        log("signup", detail=username, actor=username)
+        db.commit()
+        limiter().add(key)
+        start_session(db.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone())
+        flash(t("ok.signup", name=display), "good")
+        nxt = request.args.get("next", "")
+        return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("main.home"))
+    return render_template("signup.html", form={})
 
 
 @bp.post("/logout")
@@ -469,22 +669,29 @@ def logout():
 
 
 @bp.get("/work")
-@need("reviewer", "ngo")
+@need("reviewer", "ngo", "authority")
 def work():
+    if g.user["role"] == "ngo":
+        return redirect(url_for("main.ngo_portal"))
     q = get_db().execute
     if g.user["role"] == "reviewer":
         groups = [
-            ("New reports to review", q("SELECT * FROM reports WHERE status='new' ORDER BY created").fetchall()),
-            ("Reported fixes to check", q("SELECT * FROM reports WHERE status='fixed' ORDER BY fixed_at").fetchall()),
+            ("New reports to review", q("SELECT * FROM reports WHERE status IN ('new','analyzed') "
+                                        "ORDER BY CASE level WHEN 'high' THEN 0 ELSE 1 END, created").fetchall()),
+            ("Resolutions to verify", q("SELECT * FROM reports WHERE status='fixed' ORDER BY fixed_at").fetchall()),
+            ("Government-route cases to follow up",
+             q("SELECT * FROM reports WHERE route='gov' AND status IN ('authority','assigned') "
+               "ORDER BY created").fetchall()),
         ]
+        campaigns = q("SELECT c.*, u.org FROM campaigns c JOIN users u ON u.id=c.ngo_id "
+                      "WHERE c.status='submitted' ORDER BY c.submitted_at").fetchall()
     else:
-        groups = [("Your cases", q("SELECT * FROM reports WHERE ngo_id=? ORDER BY "
-                                   "CASE status WHEN 'assigned' THEN 0 WHEN 'fixed' THEN 1 ELSE 2 END, created",
-                                   (g.user["id"],)).fetchall())]
-        if is_verified_ngo():
-            groups.append(("Approved cases open for an NGO",
-                           q("SELECT * FROM reports WHERE status='reviewed' ORDER BY created").fetchall()))
-    return render_template("work.html", groups=groups, verified=is_verified_ngo())
+        groups = [("Cases assigned to your office",
+                   q("SELECT * FROM reports WHERE authority_id=? ORDER BY CASE status WHEN 'authority' THEN 0 "
+                     "WHEN 'assigned' THEN 1 WHEN 'fixed' THEN 2 ELSE 3 END, created",
+                     (g.user["id"],)).fetchall())]
+        campaigns = []
+    return render_template("work.html", groups=groups, campaigns=campaigns)
 
 
 # ------------------------------------------------------- case workflow
@@ -493,16 +700,35 @@ def work():
 def review(code):
     r = get_report(code)
     if request.form.get("decision") == "reject":
-        move(r, "new", "rejected", request.form.get("note", "").strip()[:300], status="rejected")
+        move(r, ("new", "analyzed"), "rejected", request.form.get("note", "").strip()[:300], status="rejected")
         flash(f"{r['code']} rejected and kept off the public map.", "good")
         return redirect(url_for("main.work"))
-    cause = request.form.get("cause") if r["kind"] == "leak" else None
-    if r["kind"] == "leak" and cause not in CAUSES:
+    category = request.form.get("category") or r["category"]
+    if category not in CATEGORIES:
+        flash("Choose a valid category.", "bad")
+        return redirect(url_for("main.detail", code=r["code"]))
+    kind = r["kind"]
+    cause = request.form.get("cause") if kind == "leak" else None
+    if kind == "leak" and cause not in CAUSES:
         flash("Choose the cause before approving.", "bad")
         return redirect(url_for("main.detail", code=r["code"]))
+    route = request.form.get("route") or "open"
+    if route not in ("ngo", "gov", "open"):
+        flash("Choose a route.", "bad")
+        return redirect(url_for("main.detail", code=r["code"]))
+    authority = request.form.get("authority_name", "").strip()[:160] or None
     public = int(request.form.get("photo_public") == "1" and bool(r["photo"]))
-    move(r, "new", "approved", cause or "", status="reviewed", cause=cause, photo_public=public)
-    flash("Approved. It is now on the public map and open for verified NGOs.", "good")
+    move(r, ("new", "analyzed"), "approved", f"{category}, route {route}" + (f", {cause}" if cause else ""),
+         status="reviewed", cause=cause, photo_public=public, category=category, route=route,
+         authority_name=authority if route == "gov" else None)
+    if route == "ngo":
+        agent.start("match", report_id=r["id"])
+        flash("Approved. The agent is ranking verified NGOs and will offer the case to the best match.", "good")
+    elif route == "gov":
+        agent.start("authority", report_id=r["id"])
+        flash("Approved and routed to the responsible authority. No public fundraiser is created.", "good")
+    else:
+        flash("Approved. It is now public and open for any verified NGO to claim.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
 
 
@@ -512,12 +738,12 @@ def merge(code):
     r = get_report(code)
     target_code = request.form.get("target", "").strip().upper()
     target = get_db().execute("SELECT * FROM reports WHERE code=?", (target_code,)).fetchone()
-    if (not target or target["id"] == r["id"] or target["kind"] != r["kind"]
+    if (not target or target["id"] == r["id"] or target["category"] != r["category"]
             or target["status"] not in OPEN):
-        flash("Choose an open case of the same kind to merge into.", "bad")
+        flash("Choose an open case of the same category to merge into.", "bad")
         return redirect(url_for("main.detail", code=r["code"]))
     db = get_db()
-    done = db.execute("UPDATE reports SET status='merged', merged_into=? WHERE id=? AND status='new'",
+    done = db.execute("UPDATE reports SET status='merged', merged_into=? WHERE id=? AND status IN ('new','analyzed')",
                       (target["id"], r["id"])).rowcount
     if not done:
         abort(409, "This case has already moved on. Reload it to see the current status.")
@@ -532,6 +758,7 @@ def merge(code):
 @bp.post("/r/<code>/claim")
 @need("ngo")
 def claim(code):
+    """Claim a case that is open to all verified NGOs (no offer needed)."""
     r = get_report(code)
     if not is_verified_ngo():
         abort(403)
@@ -542,21 +769,41 @@ def claim(code):
         flash(str(err), "bad")
         return redirect(url_for("main.detail", code=r["code"]))
     move(r, "reviewed", "claimed", f"Estimate Rs {estimate:,}", status="assigned",
-         ngo_id=g.user["id"], estimate=estimate, plan=plan, claimed_at=now())
+         ngo_id=g.user["id"], estimate=estimate, plan=plan, claimed_at=now(), started_at=now())
     flash("Case claimed. Your plan, estimate and payment channel are now public.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
 
 
+def acting_for(r):
+    """Who may move this case forward: its NGO, its authority account, or an admin
+    recording progress for an authority that has no account."""
+    if responsible(r):
+        return True
+    return bool(g.user and g.user["role"] == "admin" and r["route"] == "gov" and not r["authority_id"])
+
+
+@bp.post("/r/<code>/start")
+@need("ngo", "authority", "admin")
+def start_work(code):
+    r = get_report(code)
+    if not acting_for(r):
+        abort(403)
+    note = request.form.get("note", "").strip()[:300]
+    move(r, ("accepted", "funding", "authority"), "work_started", note, status="assigned", started_at=now())
+    flash("Marked as in progress.", "good")
+    return redirect(back_to(url_for("main.detail", code=r["code"])))
+
+
 @bp.post("/r/<code>/fix")
-@need("ngo")
+@need("ngo", "authority", "admin")
 def fix(code):
     r = get_report(code)
-    if r["ngo_id"] != g.user["id"]:
+    if not acting_for(r):
         abort(403)
     if r["status"] != "assigned":
         abort(409, "This case is not waiting for a fix.")
     try:
-        spent = number("spent", 0, 100_000_000, "Spending", int, True)
+        spent = number("spent", 0, 100_000_000, "Spending", int, required=g.user["role"] == "ngo") or 0
         retest = None
         if r["kind"] == "quality":
             ph, tds, turbidity, field_test = readings("retest_")
@@ -573,9 +820,10 @@ def fix(code):
     except FormError as err:
         flash(str(err), "bad")
         return redirect(url_for("main.detail", code=r["code"]))
-    move(r, "assigned", "fixed", f"Spent Rs {spent:,}. " + " ".join(up["clues"]), status="fixed",
+    by = "" if responsible(r) else f" Recorded by admin for {r['authority_name']}."
+    move(r, "assigned", "fixed", f"Spent Rs {spent:,}. " + " ".join(up["clues"]) + by, status="fixed",
          spent=spent, retest=retest, proof=up["name"], proof_pub=up["pub_name"], fixed_at=now())
-    flash("Fix reported. A reviewer will check it independently.", "good")
+    flash("Resolution submitted. A reviewer will verify it independently.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
 
 
@@ -590,96 +838,16 @@ def recheck(code):
         return redirect(url_for("main.detail", code=r["code"]))
     if request.form.get("decision") == "pass":
         move(r, "fixed", "confirmed", note, status="confirmed", recheck_note=note, confirmed_at=now())
-        flash("Fix confirmed. Community follow-up opens after the set period.", "good")
+        db = get_db()
+        for c in db.execute("SELECT id, code FROM campaigns WHERE report_id=? AND status='live'", (r["id"],)):
+            db.execute("UPDATE campaigns SET status='closed', closed_at=? WHERE id=?", (now(), c["id"]))
+            log("campaign_closed", c["code"], "Resolution verified")
+        db.commit()
+        flash("Resolution verified. Community follow-up opens after the set period.", "good")
     else:
         move(r, "fixed", "sent_back", note, status="assigned", recheck_note=note)
-        flash("Sent back to the NGO with your note.", "good")
+        flash("Sent back with your note.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
 
 
-# ---------------------------------------------------------------- admin
-@bp.get("/admin")
-@need("admin")
-def admin():
-    db = get_db()
-    rows = db.execute("SELECT * FROM audit ORDER BY id").fetchall()
-    return render_template(
-        "admin.html", rows=list(reversed(rows))[:200], total=len(rows), broken=broken_at(rows),
-        ngos=db.execute("SELECT * FROM users WHERE role='ngo' ORDER BY org").fetchall(),
-        users=db.execute("SELECT * FROM users ORDER BY role, username").fetchall(),
-        ACTIONS=ACTIONS, followup_days=setting("followup_days"),
-        reopen_votes=setting("reopen_votes"))
-
-
-@bp.post("/admin/ngo/<int:uid>")
-@need("admin")
-def verify_ngo(uid):
-    db = get_db()
-    ngo = db.execute("SELECT * FROM users WHERE id=? AND role='ngo'", (uid,)).fetchone() or abort(404)
-    if request.form.get("action") == "unverify":
-        db.execute("UPDATE users SET verified_at=NULL, verified_by=NULL WHERE id=?", (uid,))
-        log("ngo_unverified", detail=ngo["org"])
-        flash(f"Verification removed for {ngo['org']}.", "good")
-    else:
-        try:
-            reg_no = text("reg_no", 60, "Enter the registration number.", required=True)
-            authority = text("authority", 120, "Enter the authority that registered the NGO.", required=True)
-            payment = text("payment_info", 300, "Enter the NGO's official payment channel.", required=True)
-        except FormError as err:
-            flash(str(err), "bad")
-            return redirect(url_for("main.admin"))
-        db.execute("UPDATE users SET reg_no=?, authority=?, payment_info=?, verified_at=?, verified_by=? "
-                   "WHERE id=?", (reg_no, authority, payment, now(), g.user["username"], uid))
-        log("ngo_verified", detail=f"{ngo['org']}: {reg_no}, {authority}")
-        flash(f"{ngo['org']} verified.", "good")
-    db.commit()
-    return redirect(url_for("main.admin"))
-
-
-@bp.post("/admin/users")
-@need("admin")
-def create_user():
-    db = get_db()
-    username = request.form.get("username", "").strip()
-    password = request.form.get("password", "")
-    role = request.form.get("role", "")
-    org = request.form.get("org", "").strip()[:120] or None
-    problem = None
-    if not USERNAME.match(username):
-        problem = "Usernames are 3 to 40 letters, digits, dots, dashes or underscores."
-    elif len(password) < 10:
-        problem = "Passwords must be at least 10 characters."
-    elif role not in ("reviewer", "ngo", "admin"):
-        problem = "Choose a role."
-    elif role == "ngo" and not org:
-        problem = "Enter the NGO's name."
-    elif db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
-        problem = "That username is taken."
-    if problem:
-        flash(problem, "bad")
-    else:
-        db.execute("INSERT INTO users(username, pw, role, org, created) VALUES(?,?,?,?,?)",
-                   (username, generate_password_hash(password), role, org, now()))
-        log("user_created", detail=f"{username} ({role})")
-        db.commit()
-        flash(f"Account {username} created." + (" Verify the NGO before it can claim cases."
-                                                 if role == "ngo" else ""), "good")
-    return redirect(url_for("main.admin"))
-
-
-@bp.post("/admin/settings")
-@need("admin")
-def settings():
-    try:
-        days = number("followup_days", 0, 365, "Follow-up delay", int, True)
-        votes = number("reopen_votes", 1, 50, "Votes to reopen", int, True)
-    except FormError as err:
-        flash(str(err), "bad")
-    else:
-        db = get_db()
-        db.execute("UPDATE meta SET value=? WHERE key='followup_days'", (str(days),))
-        db.execute("UPDATE meta SET value=? WHERE key='reopen_votes'", (str(votes),))
-        log("settings", detail=f"follow-up after {days} day(s), reopen at {votes} vote(s)")
-        db.commit()
-        flash("Settings saved.", "good")
-    return redirect(url_for("main.admin"))
+from . import portal, social  # noqa: E402,F401  (register their routes on bp)

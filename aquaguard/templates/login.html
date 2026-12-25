@@ -1,12 +1,22 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
 {% block title %}{{ t('nav.signin') }} · {{ t('app.name') }}{% endblock %}
 {% block body %}
-<h1>{{ t('nav.signin') }}</h1>
-<p class="lead">For reviewers, verified NGOs and admins. Members of the public do not need an account.</p>
-<form method="post" class="form narrow">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Username<input name="username" autocomplete="username" required dir="ltr"></label>
-  <label>Password<input type="password" name="password" autocomplete="current-password" required dir="ltr"></label>
-  <button class="button">Sign in</button>
-</form>
+<div class="auth">
+  <section class="sheet">
+    <div class="auth-brand">
+      <span class="brand-mark">{{ icon('logo') }}</span>
+      <h1>{{ t('login.title') }}</h1>
+      <p class="muted">{{ t('login.lead') }}</p>
+    </div>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ t('login.username') }}<input name="username" autocomplete="username" required dir="ltr"></label>
+      <label>{{ t('login.password') }}<input type="password" name="password" autocomplete="current-password" required dir="ltr"></label>
+      <button class="btn btn-primary btn-block">{{ t('nav.signin') }}</button>
+    </form>
+    <p class="hint center">{{ t('login.new') }} <a href="{{ url_for('main.signup', next=request.args.get('next')) }}">{{ t('nav.signup') }}</a></p>
+    <p class="hint center">{{ t('login.staff') }}</p>
+  </section>
+</div>
 {% endblock %}

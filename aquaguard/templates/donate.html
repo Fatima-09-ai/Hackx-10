@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, progress_rows with context %}
+{% block title %}{{ t('donate.title') }} · {{ c.headline }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.campaign', code=c.code) }}">{{ icon('back') }}{{ t('nav.back') }}</a>
+<section class="sheet">
+  <div class="sheet-head">
+    {% if card.photos %}<img class="sheet-thumb" src="{{ url_for('main.campaign_photo', code=c.code, index=0) }}" alt="">{% endif %}
+    <div>
+      <p class="eyebrow">{{ c.org }}</p>
+      <h1>{{ c.headline }}</h1>
+    </div>
+  </div>
+  <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
+
+  <form method="post" class="form" id="donate-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="nonce" value="{{ nonce }}">
+    <h2>{{ t('donate.choose') }}</h2>
+    <div class="amounts" role="radiogroup" aria-label="{{ t('donate.amount') }}">
+      {% for a in choices %}
+      <label class="amount"><input type="radio" name="amount" value="{{ a }}" {% if loop.index == 2 or request.form.get('amount') == a|string %}checked{% endif %}><span dir="ltr">Rs {{ a|rs }}</span></label>
+      {% endfor %}
+      <label class="amount"><input type="radio" name="amount" value="custom" id="amount-custom" {% if request.form.get('amount') == 'custom' %}checked{% endif %}><span>{{ t('donate.custom') }}</span></label>
+    </div>
+    <label id="custom-wrap">{{ t('donate.custom_label') }}<input name="custom" inputmode="numeric" placeholder="2500" value="{{ request.form.get('custom', '') }}" dir="ltr"></label>
+
+    <div class="demo-banner">{{ icon('alert') }}<span>{{ t('donate.demo') }}</span></div>
+    {% if c.payment_info %}<p class="hint">{{ t('donate.real', channel=c.payment_info) }}</p>{% endif %}
+    <label class="check"><input type="checkbox" name="confirm" value="1" required> {{ t('donate.confirm') }}</label>
+    <button class="btn btn-primary btn-block" data-once>{{ icon('heart', 'fill') }}<span>{{ t('donate.submit') }}</span></button>
+  </form>
+</section>
+{% endblock %}

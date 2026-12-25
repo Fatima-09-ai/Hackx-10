@@ -1,93 +1,201 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon, case_table, status_badge, level_badge with context %}
 {% block title %}Admin · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-wide{% endblock %}
 {% block body %}
-<h1>Admin</h1>
+<header class="page-head">
+  <div><p class="eyebrow">Admin dashboard</p><h1>Platform overview</h1></div>
+</header>
 
-<section class="panel">
-  <h2>NGO verification</h2>
-  <p class="hint">Verify an NGO only after checking its registration with the relevant provincial charity authority, and confirm the payment channel on its own official website. Verified NGOs can claim cases, and their payment channel is shown to donors.</p>
-  {% for n in ngos %}
-  <div class="ngo-row">
-    <div>
-      <strong>{{ n.org }}</strong> <span class="muted">({{ n.username }})</span><br>
-      {% if n.verified_at %}
-        <span class="badge status-confirmed">Verified</span>
-        <span class="muted">{{ n.reg_no }}, {{ n.authority }}; checked {{ n.verified_at|day }} by {{ n.verified_by }}</span><br>
-        <span class="muted">Payment channel: {{ n.payment_info }}</span>
-      {% else %}
-        <span class="badge status-new">Not verified</span>
-      {% endif %}
-    </div>
-    {% if n.verified_at %}
-      <form method="post" action="{{ url_for('main.verify_ngo', uid=n.id) }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="button button-danger" name="action" value="unverify">Remove verification</button>
-      </form>
-    {% else %}
-      <form method="post" action="{{ url_for('main.verify_ngo', uid=n.id) }}" class="form compact">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Registration number<input name="reg_no" maxlength="60" required></label>
-        <label>Registering authority<input name="authority" maxlength="120" placeholder="e.g. provincial charity commission" required></label>
-        <label>Official payment channel<input name="payment_info" maxlength="300" placeholder="Bank account title and number, or official donation page" required></label>
-        <button class="button" name="action" value="verify">Verify</button>
-      </form>
-    {% endif %}
+<nav class="pill-nav" aria-label="Admin sections">
+  {% for key in tabs %}<a href="{{ url_for('main.admin', tab=key) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ {'overview': 'Overview', 'cases': 'Cases & routing', 'campaigns': 'Campaigns', 'ngos': 'NGOs & authorities', 'accounts': 'Accounts', 'audit': 'Audit log'}[key] }}{% if key == 'campaigns' and stats.pending_campaigns %} ({{ stats.pending_campaigns }}){% endif %}</a>{% endfor %}
+</nav>
+
+<div class="dash-tiles">
+  <a class="tile" href="{{ url_for('main.admin', tab='cases') }}"><span class="stat-n">{{ stats.open }}</span><span class="stat-l">Open cases</span></a>
+  <a class="tile stat-alert" href="{{ url_for('main.explore', tab='urgent') }}"><span class="stat-n">{{ stats.high }}</span><span class="stat-l">High priority</span></a>
+  <a class="tile" href="{{ url_for('main.admin', tab='cases') }}"><span class="stat-n">{{ stats.review }}</span><span class="stat-l">Pending reviews</span></a>
+  <a class="tile stat-good" href="{{ url_for('main.explore', tab='resolved') }}"><span class="stat-n">{{ stats.done }}</span><span class="stat-l">Resolved and verified</span></a>
+  <a class="tile" href="{{ url_for('main.admin', tab='campaigns') }}"><span class="stat-n">{{ stats.live }}</span><span class="stat-l">Live campaigns</span></a>
+  <a class="tile" href="{{ url_for('main.admin', tab='campaigns') }}"><span class="stat-n" dir="ltr">{{ stats.donations|rs }}</span><span class="stat-l">Simulated donations (Rs)</span></a>
+  <a class="tile" href="{{ url_for('main.admin', tab='campaigns') }}"><span class="stat-n">{{ stats.volunteers }}</span><span class="stat-l">Volunteer registrations</span></a>
+  <a class="tile" href="{{ url_for('main.admin', tab='cases') }}"><span class="stat-n">{{ stats.gov }}</span><span class="stat-l">With government authorities</span></a>
+</div>
+
+{% if tab == 'overview' %}
+  <div class="grid-2">
+    <section class="panel">
+      <h2>Reports by category</h2>
+      <div class="table-wrap"><table class="cases">
+        <thead><tr><th>Category</th><th class="num">Reports</th><th class="num">High</th></tr></thead>
+        <tbody>{% for row in by_category %}<tr><td>{{ t('cat.' + row.category) }}</td><td class="num">{{ row.n }}</td><td class="num">{{ row.high or 0 }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+    <section class="panel">
+      <h2>Recent activity</h2>
+      <ol class="timeline">{% for e in recent %}<li><span class="when">{{ e.at|day(true) }} · {{ e.actor }}</span>{{ ACTIONS.get(e.action, e.action) }}{% if e.code %} · <a href="{{ url_for('main.detail', code=e.code) if e.code.startswith('AG-') else url_for('main.campaign', code=e.code) }}" dir="ltr">{{ e.code }}</a>{% endif %}</li>{% endfor %}</ol>
+    </section>
   </div>
-  {% else %}<p class="muted">No NGO accounts yet.</p>{% endfor %}
-</section>
-
-<section class="panel">
-  <h2>Accounts</h2>
-  <div class="table-wrap">
-  <table class="cases">
-    <thead><tr><th>Username</th><th>Role</th><th>Organisation</th><th>Created</th></tr></thead>
-    <tbody>{% for u in users %}<tr><td>{{ u.username }}</td><td>{{ u.role }}</td><td>{{ u.org or '' }}</td><td>{{ u.created|day }}</td></tr>{% endfor %}</tbody>
-  </table>
-  </div>
-  <form method="post" action="{{ url_for('main.create_user') }}" class="form compact">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <h3>Create an account</h3>
-    <div class="row">
-      <label>Username<input name="username" required dir="ltr"></label>
-      <label>Password (10+ characters)<input type="password" name="password" minlength="10" required dir="ltr" autocomplete="new-password"></label>
-      <label>Role<select name="role"><option value="reviewer">Reviewer</option><option value="ngo">NGO</option><option value="admin">Admin</option></select></label>
-      <label>Organisation (NGOs)<input name="org" maxlength="120"></label>
-    </div>
-    <button class="button">Create account</button>
-  </form>
-</section>
-
-<section class="panel">
-  <h2>Follow-up settings</h2>
-  <form method="post" action="{{ url_for('main.settings') }}" class="form compact">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="row">
-      <label>Days after a confirmed fix before the community can vote<input name="followup_days" value="{{ followup_days }}" inputmode="numeric" required></label>
-      <label>"Problem returned" votes that reopen a case<input name="reopen_votes" value="{{ reopen_votes }}" inputmode="numeric" required></label>
-    </div>
-    <button class="button button-quiet">Save settings</button>
-  </form>
-</section>
-
-<section class="panel">
-  <h2>Audit log <span class="muted">({{ total }} entries, newest first)</span></h2>
-  {% if broken %}
-    <p class="warn">Chain check failed at entry {{ broken }}: that entry or one before it was changed or removed.</p>
-  {% else %}
-    <p class="ok">Chain check passed: no older entry has been changed or removed.</p>
+  {% if failed_steps %}
+  <section class="panel">
+    <h2>AI workflow steps that failed</h2>
+    <ul class="list">{% for s in failed_steps %}<li><span class="grow"><strong>{{ s.phase }} / {{ s.step }}</strong><small>{{ s.summary }}</small></span>{% if s.code %}<a href="{{ url_for('main.detail', code=s.code) }}" dir="ltr">{{ s.code }}</a>{% endif %}</li>{% endfor %}</ul>
+  </section>
   {% endif %}
-  <div class="table-wrap">
-  <table class="cases audit">
-    <thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Case</th><th>Detail</th></tr></thead>
-    <tbody>
-    {% for e in rows %}
-      <tr><td>{{ e.id }}</td><td class="nowrap">{{ e.at|day(true) }}</td><td>{{ e.actor }}</td>
-          <td>{{ ACTIONS.get(e.action, e.action) }}</td>
-          <td>{% if e.code %}<a href="{{ url_for('main.detail', code=e.code) }}" class="code">{{ e.code }}</a>{% endif %}</td>
-          <td>{{ e.detail }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</section>
+  <section class="panel">
+    <h2>Follow-up settings</h2>
+    <form method="post" action="{{ url_for('main.settings') }}" class="form compact">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="row">
+        <label>Days after a verified resolution before the community can vote<input name="followup_days" value="{{ followup_days }}" inputmode="numeric" required></label>
+        <label>"Problem returned" votes that reopen a case<input name="reopen_votes" value="{{ reopen_votes }}" inputmode="numeric" required></label>
+      </div>
+      <div><button class="btn btn-quiet">Save settings</button></div>
+    </form>
+  </section>
+
+{% elif tab == 'cases' %}
+  <section class="panel"><h2>Pending reviews <span class="muted">({{ pending|length }})</span></h2>{{ case_table(pending, 'Nothing waiting.') }}</section>
+  <section class="panel"><h2>Resolutions to verify <span class="muted">({{ fixed|length }})</span></h2>{{ case_table(fixed, 'Nothing waiting.') }}</section>
+  <section class="panel">
+    <h2>Government routing</h2>
+    <p class="hint">Cases routed to a public authority. For authorities without an AquaGuard account, forward the case PDF yourself and record progress from the case page.</p>
+    {% if gov %}
+    <div class="table-wrap"><table class="cases">
+      <thead><tr><th>Case</th><th>Problem</th><th>Authority</th><th>Status</th><th>PDF</th></tr></thead>
+      <tbody>{% for r in gov %}<tr><td><a class="code" href="{{ url_for('main.detail', code=r.code) }}" dir="ltr">{{ r.code }}</a></td><td>{{ t('cat.' + r.category) }} · {{ r.place }}</td><td>{{ r.authority_name or '—' }}{% if not r.authority_id %} <small class="muted">(no account)</small>{% endif %}</td><td>{{ status_badge(r) }}</td><td>{% if r.pdf %}<a href="{{ url_for('main.case_pdf', code=r.code) }}">{{ icon('file') }}</a>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="empty">No government-route cases.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>NGO offers</h2>
+    {% if offers %}<div class="table-wrap"><table class="cases">
+      <thead><tr><th>Case</th><th>NGO</th><th class="num">Score</th><th>Status</th><th>When</th></tr></thead>
+      <tbody>{% for o in offers %}<tr><td><a class="code" href="{{ url_for('main.detail', code=o.code) }}" dir="ltr">{{ o.code }}</a></td><td>{{ o.org }}</td><td class="num">{{ '%.0f'|format(o.score) }}</td><td>{{ o.status }}{% if o.note %} <small class="muted">“{{ o.note }}”</small>{% endif %}</td><td>{{ o.created|ago }}</td></tr>{% endfor %}</tbody>
+    </table></div>{% else %}<p class="empty">No offers yet.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>AI-generated case PDFs</h2>
+    {% if pdfs %}<ul class="list">{% for r in pdfs %}<li>{{ icon('file') }}<span class="grow"><a href="{{ url_for('main.case_pdf', code=r.code) }}"><strong dir="ltr">{{ r.pdf }}</strong></a><small>{{ t('cat.' + r.category) }} · {{ r.place }}</small></span>{{ status_badge(r) }}</li>{% endfor %}</ul>
+    {% else %}<p class="empty">No PDFs yet.</p>{% endif %}
+  </section>
+
+{% elif tab == 'campaigns' %}
+  <section class="panel staff">
+    <h2>Campaign approval <span class="muted">({{ submitted|length }})</span></h2>
+    {% from "_campaign_queue.html" import campaign_queue with context %}{{ campaign_queue(submitted) }}
+  </section>
+  <section class="panel">
+    <h2>Funding and volunteer monitoring</h2>
+    {% if monitor %}
+    <div class="table-wrap"><table class="cases">
+      <thead><tr><th>Campaign</th><th>NGO</th><th>Status</th><th class="num">Raised / target (Rs)</th><th class="num">Volunteers</th></tr></thead>
+      <tbody>{% for c in monitor %}<tr>
+        <td><a href="{{ url_for('main.campaign', code=c.code) }}">{{ c.headline|truncate(48) }}</a>{% if c.demo %} <span class="demo-tag">demo</span>{% endif %}</td>
+        <td>{{ c.org }}</td><td><span class="badge cstatus-{{ c.status }}">{{ c.status }}</span></td>
+        <td class="num" dir="ltr">{{ c.raised|rs }} / {{ c.funding_target|rs }} ({{ pct(c.raised, c.funding_target) }}%)</td>
+        <td class="num">{{ c.volunteers }} / {{ c.volunteer_target }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="empty">No approved campaigns yet.</p>{% endif %}
+    <p class="hint">Reaching a funding target does not resolve a case: resolution needs evidence and a reviewer's verification.</p>
+  </section>
+  {% if drafts %}
+  <section class="panel">
+    <h2>Drafts and rejected</h2>
+    <ul class="list">{% for c in drafts %}<li><span class="grow"><strong>{{ c.headline }}</strong><small>{{ c.org }} · {{ c.code }}</small></span><span class="badge cstatus-{{ c.status }}">{{ c.status }}</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+{% elif tab == 'ngos' %}
+  <section class="panel">
+    <h2>NGO verification and matching profiles</h2>
+    <p class="hint">Verify an NGO only after checking its registration with the relevant provincial charity authority, and confirm the payment channel on its own official website. Expertise, operating area and capacity drive the agent's matching (expertise 40%, coverage 30%, availability 20%, performance 10%).</p>
+    {% for n in ngos %}
+    <div class="ngo-row">
+      <div>
+        <strong>{{ n.org }}</strong> <span class="muted">({{ n.username }}, {{ n.role }})</span>{% if n.demo %} <span class="demo-tag">fictional demo</span>{% endif %}<br>
+        {% if n.role == 'ngo' %}
+          {% if n.verified_at %}
+            <span class="badge status-confirmed">Verified</span>
+            <span class="muted">{{ n.reg_no }}, {{ n.authority }}; checked {{ n.verified_at|day }} by {{ n.verified_by }}</span><br>
+            <span class="muted">Payment channel: {{ n.payment_info }}</span>
+            <form method="post" action="{{ url_for('main.verify_ngo', uid=n.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn btn-danger btn-sm" name="action" value="unverify">Remove verification</button>
+            </form>
+          {% else %}
+            <span class="badge status-new">Not verified</span>
+            <form method="post" action="{{ url_for('main.verify_ngo', uid=n.id) }}" class="form compact">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <label>Registration number<input name="reg_no" maxlength="60" required></label>
+              <label>Registering authority<input name="authority" maxlength="120" placeholder="e.g. provincial charity commission" required></label>
+              <label>Official payment channel<input name="payment_info" maxlength="300" placeholder="Bank account title and number, or official donation page" required></label>
+              <div><button class="btn btn-primary btn-sm" name="action" value="verify">Verify</button></div>
+            </form>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% set exp = json.loads(n.expertise) if n.expertise else [] %}
+      {% set area = (json.loads(n.areas) or [{}])[0] if n.areas else {} %}
+      <form method="post" action="{{ url_for('main.org_profile_save', uid=n.id) }}" class="form compact">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <p class="field-label">Expertise</p>
+        <div class="check-grid">{% for k in categories %}<label><input type="checkbox" name="expertise" value="{{ k }}" {% if k in exp %}checked{% endif %}> {{ t('cat.' + k) }}</label>{% endfor %}<label><input type="checkbox" name="expertise" value="welfare" {% if 'welfare' in exp %}checked{% endif %}> {{ t('cat.welfare') }}</label></div>
+        <div class="row">
+          <label>Operating area<input name="city" maxlength="60" value="{{ n.p_city or area.name or '' }}"></label>
+          <label>Latitude<input name="lat" value="{{ area.lat or '' }}" dir="ltr" required></label>
+          <label>Longitude<input name="lng" value="{{ area.lng or '' }}" dir="ltr" required></label>
+          <label>Radius (km)<input name="radius_km" value="{{ area.radius_km or 30 }}" dir="ltr" required></label>
+          <label>Capacity<input name="capacity" value="{{ n.capacity if n.capacity is not none else 3 }}" dir="ltr" required></label>
+        </div>
+        <label class="check"><input type="checkbox" name="available" value="1" {% if n.available is none or n.available %}checked{% endif %}> Taking new cases</label>
+        <div><button class="btn btn-quiet btn-sm">Save matching profile</button></div>
+      </form>
+    </div>
+    {% else %}<p class="muted">No NGO or authority accounts yet.</p>{% endfor %}
+  </section>
+
+{% elif tab == 'accounts' %}
+  <section class="panel">
+    <h2>Accounts</h2>
+    <div class="table-wrap"><table class="cases">
+      <thead><tr><th>Username</th><th>Role</th><th>Name or organisation</th><th>Created</th></tr></thead>
+      <tbody>{% for u in users %}<tr><td dir="ltr">{{ u.username }}</td><td>{{ u.role }}</td><td>{{ u.org or u.display_name or '' }}</td><td>{{ u.created|day }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <form method="post" action="{{ url_for('main.create_user') }}" class="form compact">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <h3>Create an account</h3>
+      <div class="row">
+        <label>Username<input name="username" required dir="ltr"></label>
+        <label>Password (10+ characters)<input type="password" name="password" minlength="10" required dir="ltr" autocomplete="new-password"></label>
+        <label>Role<select name="role">{% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></label>
+        <label>Organisation (NGOs and authorities)<input name="org" maxlength="120"></label>
+      </div>
+      <div><button class="btn btn-primary btn-sm">Create account</button></div>
+    </form>
+  </section>
+
+{% elif tab == 'audit' %}
+  <section class="panel">
+    <h2>Audit log <span class="muted">({{ total }} entries, newest first)</span></h2>
+    {% if broken %}
+      <p class="warn">Chain check failed at entry {{ broken }}: that entry or one before it was changed or removed.</p>
+    {% else %}
+      <p class="ok">Chain check passed: no older entry has been changed or removed.</p>
+    {% endif %}
+    <div class="table-wrap">
+    <table class="cases audit">
+      <thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Case</th><th>Detail</th></tr></thead>
+      <tbody>
+      {% for e in rows %}
+        <tr><td>{{ e.id }}</td><td class="nowrap">{{ e.at|day(true) }}</td><td>{{ e.actor }}</td>
+            <td>{{ ACTIONS.get(e.action, e.action) }}</td>
+            <td>{% if e.code %}<a href="{{ url_for('main.detail', code=e.code) if e.code.startswith('AG-') else url_for('main.campaign', code=e.code) }}" class="code" dir="ltr">{{ e.code }}</a>{% endif %}</td>
+            <td>{{ e.detail }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+{% endif %}
 {% endblock %}

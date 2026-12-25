@@ -1,9 +1,21 @@
+{% macro icon(name, cls='') -%}
+<svg class="i {{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"></use></svg>
+{%- endmacro %}
+
+{% macro avatar(name, seed, size='md') -%}
+<span class="avatar avatar-{{ size }} av-{{ (seed or 0) % 8 }}" aria-hidden="true">{{ initials(name) }}</span>
+{%- endmacro %}
+
 {% macro level_badge(r) -%}
   <span class="badge level-{{ r.level }}">{{ t('level.' + r.level) }}</span>
 {%- endmacro %}
 
 {% macro status_badge(r) -%}
   <span class="badge status-{{ r.status }}">{{ t('status.' + r.status) }}</span>
+{%- endmacro %}
+
+{% macro cat_chip(category, cls='') -%}
+  <span class="chip chip-cat {{ cls }}">{{ icon(cat_icon(category)) }}{{ t('cat.' + category) }}</span>
 {%- endmacro %}
 
 {% macro case_table(rows, empty) -%}
@@ -17,8 +29,8 @@
     <tbody>
     {% for r in rows %}
       <tr>
-        <td><a href="{{ url_for('main.detail', code=r.code) }}" class="code">{{ r.code }}</a></td>
-        <td>{{ t('kind.' + r.kind) }}</td>
+        <td><a href="{{ url_for('main.detail', code=r.code) }}" class="code" dir="ltr">{{ r.code }}</a></td>
+        <td>{{ t('cat.' + r.category) }}</td>
         <td>{{ r.place }}</td>
         <td>{{ level_badge(r) }}</td>
         <td>{{ status_badge(r) }}</td>
@@ -31,4 +43,157 @@
   {% else %}
     <p class="empty">{{ empty }}</p>
   {% endif %}
+{%- endmacro %}
+
+{% macro react_button(target, id, kind, active, count, label, icon_name) -%}
+<form method="post" action="{{ url_for('main.react', target=target, tid=id, kind=kind) }}" class="js-react">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="act act-{{ kind }}{% if active %} is-on{% endif %}" aria-pressed="{{ 'true' if active else 'false' }}" aria-label="{{ label }}" title="{{ label }}">
+    {{ icon(icon_name) }}{% if count is not none %}<span class="n">{{ count|compact }}</span>{% endif %}
+  </button>
+</form>
+{%- endmacro %}
+
+{% macro share_button(target, id, count, url) -%}
+<form method="post" action="{{ url_for('main.share', target=target, tid=id) }}" class="js-share" data-url="{{ url }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <button class="act" aria-label="{{ t('post.share') }}" title="{{ t('post.share') }}">{{ icon('share') }}<span class="n">{{ count|compact }}</span></button>
+</form>
+{%- endmacro %}
+
+{% macro progress_rows(c, fund_pct, vol_pct) -%}
+  {% if c.funding_target %}
+  <div class="meter">
+    <p class="meter-row">{{ icon('coins', 'meter-ic') }}<span><strong dir="ltr">{{ t('money.rs') }} {{ c.raised|rs }}</strong> {{ t('post.raised_of', target=c.funding_target|rs) }}</span><b class="pct">{{ fund_pct }}%</b></p>
+    <progress class="bar bar-green" max="{{ c.funding_target }}" value="{{ [c.raised, c.funding_target]|min }}">{{ fund_pct }}%</progress>
+  </div>
+  {% endif %}
+  {% if c.volunteer_target %}
+  <div class="meter">
+    <p class="meter-row">{{ icon('users', 'meter-ic meter-ic-blue') }}<span><strong>{{ t('post.volunteers_n', n=c.volunteers) }}</strong> {{ t('post.joined_of', target=c.volunteer_target) }}</span><b class="pct pct-blue">{{ vol_pct }}%</b></p>
+    <progress class="bar bar-blue" max="{{ c.volunteer_target }}" value="{{ [c.volunteers, c.volunteer_target]|min }}">{{ vol_pct }}%</progress>
+  </div>
+  {% endif %}
+{%- endmacro %}
+
+{% macro event_line(c) -%}
+  {% if c.event_date or c.place %}
+  <footer class="post-foot">
+    {% if c.event_date %}<span>{{ icon('calendar') }}<span dir="auto">{{ c.event_date|eventday }}{% if c.event_start %} · <span dir="ltr">{{ c.event_start }}{% if c.event_end %}–{{ c.event_end }}{% endif %}</span>{% endif %}</span></span>{% endif %}
+    <span>{{ icon('pin') }}<span>{{ c.place }}</span></span>
+  </footer>
+  {% endif %}
+{%- endmacro %}
+
+{# --------------------------------------------------- NGO campaign post #}
+{% macro campaign_post(card, lead=False) -%}
+{% set c = card.row %}
+{% set url = url_for('main.campaign', code=c.code) %}
+<article class="post" id="c-{{ c.code }}">
+  <header class="post-head">
+    <a href="{{ url_for('main.org_profile', uid=c.ngo_id) }}" class="post-avatar ring">{{ avatar(c.org, c.ngo_id, 'md') }}</a>
+    <div class="post-meta">
+      <a class="post-name" href="{{ url_for('main.org_profile', uid=c.ngo_id) }}">{{ c.org }}{% if c.verified_at %}<span class="verified" title="{{ t('post.verified_ngo') }}">{{ icon('verified') }}</span>{% endif %}</a>
+      <p class="post-sub">{{ t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ card.when|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
+    </div>
+    <details class="post-menu">
+      <summary class="icon-btn" aria-label="{{ t('post.more') }}">{{ icon('dots') }}</summary>
+      <div class="menu">
+        <a href="{{ url }}">{{ t('post.open_campaign') }}</a>
+        <a href="{{ url_for('main.org_profile', uid=c.ngo_id) }}">{{ t('post.ngo_profile') }}</a>
+        {% if c.report_id %}<a href="{{ url }}?tab=impact">{{ t('post.original_report') }}</a>{% endif %}
+      </div>
+    </details>
+  </header>
+
+  <div class="post-media">
+    <div class="carousel" data-carousel>
+      {% for p in card.photos %}
+        <a class="slide" href="{{ url }}"><img src="{{ url_for('main.campaign_photo', code=c.code, index=loop.index0) }}" alt="{{ t('post.photo_alt', what=t('cat.' + c.category), place=c.place) }}" {% if not (lead and loop.first) %}loading="lazy"{% endif %} decoding="async"></a>
+      {% else %}
+        <a class="slide slide-empty cat-bg-{{ group_of(c.category) }}" href="{{ url }}">{{ icon(cat_icon(c.category)) }}</a>
+      {% endfor %}
+    </div>
+    {{ cat_chip(c.category, 'chip-on-photo') }}
+    {% if card.photos|length > 1 %}<span class="counter" data-counter>1/{{ card.photos|length }}</span>{% endif %}
+    {% if c.status == 'closed' %}<span class="counter counter-done">{{ t('post.completed') }}</span>{% endif %}
+    <a class="post-overlay" href="{{ url }}">
+      <h2 class="post-title">{{ c.headline }}</h2>
+      <p class="post-caption">{{ c.caption|truncate(140) }}</p>
+    </a>
+  </div>
+
+  <div class="post-actions">
+    {{ react_button('campaign', c.id, 'like', 'like' in card.mine, card.counts.like, t('post.like'), 'heart') }}
+    <a class="act" href="{{ url }}#comments" aria-label="{{ t('post.comment') }}" title="{{ t('post.comment') }}">{{ icon('comment') }}<span class="n">{{ card.counts.comments|compact }}</span></a>
+    {{ share_button('campaign', c.id, card.counts.shares, url) }}
+    <span class="spacer"></span>
+    {{ react_button('campaign', c.id, 'save', 'save' in card.mine, none, t('post.save'), 'save') }}
+  </div>
+
+  <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
+
+  {% if c.status == 'live' %}
+  <div class="post-cta">
+    {% if c.funding_target %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
+    {% if c.volunteer_target %}<a class="btn btn-outline" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+  </div>
+  {% endif %}
+  {{ event_line(c) }}
+</article>
+{%- endmacro %}
+
+{# ----------------------------------------------------- citizen report post #}
+{% macro report_post(card) -%}
+{% set r = card.row %}
+{% set url = url_for('main.detail', code=r.code) %}
+<article class="post post-report" id="r-{{ r.code }}">
+  <header class="post-head">
+    {% if card.reporter %}{{ avatar(card.reporter, r.user_id, 'md') }}{% else %}<span class="avatar avatar-md avatar-ghost">{{ icon('user') }}</span>{% endif %}
+    <div class="post-meta">
+      <span class="post-name">{{ card.reporter or t('post.anonymous') }}</span>
+      <p class="post-sub">{{ t('post.citizen_report') }} · {{ r.place }} · {{ card.when|ago }}</p>
+    </div>
+    {{ status_badge(r) }}
+  </header>
+  <div class="post-media post-media-report">
+    <a class="slide" href="{{ url }}">
+      {% if r.photo and r.photo_public %}
+        <img src="{{ url_for('main.photo', code=r.code, which='before') }}" alt="{{ t('post.photo_alt', what=t('cat.' + r.category), place=r.place) }}" loading="lazy" decoding="async">
+      {% else %}
+        <span class="slide-empty cat-bg-{{ group_of(r.category) }}">{{ icon(cat_icon(r.category)) }}<small>{{ t('post.photo_private') }}</small></span>
+      {% endif %}
+    </a>
+    {{ cat_chip(r.category, 'chip-on-photo') }}
+    {% if r.level == 'high' and r.status != 'confirmed' %}<span class="counter counter-urgent">{{ t('post.urgent') }}</span>{% endif %}
+    {% if r.status == 'confirmed' %}<span class="counter counter-done">{{ icon('check') }} {{ t('post.resolved') }}</span>{% endif %}
+  </div>
+  <div class="post-actions">
+    {{ react_button('report', r.id, 'support', 'support' in card.mine, card.counts.support, t('post.support'), 'hand') }}
+    {{ react_button('report', r.id, 'like', 'like' in card.mine, card.counts.like, t('post.like'), 'heart') }}
+    <a class="act" href="{{ url }}#comments" aria-label="{{ t('post.comment') }}" title="{{ t('post.comment') }}">{{ icon('comment') }}<span class="n">{{ card.counts.comments|compact }}</span></a>
+    {{ share_button('report', r.id, card.counts.shares, url) }}
+    <span class="spacer"></span>
+    {{ react_button('report', r.id, 'save', 'save' in card.mine, none, t('post.save'), 'save') }}
+  </div>
+  <div class="post-body">
+    {% if r.description %}<p class="post-text"><strong>{{ card.reporter or t('post.anonymous') }}</strong> {{ r.description|truncate(180) }}</p>{% endif %}
+    <p class="post-status">
+      {% if r.ngo_org %}{{ icon('briefcase') }} {{ t('post.handled_by', org=r.ngo_org) }}
+      {% elif r.route == 'gov' %}{{ icon('gov') }} {{ t('post.with_authority') }}
+      {% else %}{{ icon('clock') }} {{ t('status.' + r.status) }}{% endif %}
+      {% if r.reporters > 1 %} · {{ t('case.reporters', n=r.reporters) }}{% endif %}
+    </p>
+    <a class="link-more" href="{{ url }}">{{ t('post.view_case') }}</a>
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro mini_campaign(c) -%}
+<a class="mini" href="{{ url_for('main.campaign', code=c.code) }}">
+  <span class="mini-thumb cat-bg-{{ group_of(c.category) }}">{{ icon(cat_icon(c.category)) }}</span>
+  <span class="mini-text"><strong>{{ c.headline }}</strong><small>{{ c.org }} · {{ c.place }}</small></span>
+</a>
 {%- endmacro %}

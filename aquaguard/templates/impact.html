@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_badge, campaign_post with context %}
+{% block title %}{{ t('nav.impact') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+{% if anonymous %}
+  <section class="impact-hero">
+    <p class="eyebrow">{{ t('app.slogan') }}</p>
+    <h1>{{ t('impact.title') }}</h1>
+    <p>{{ t('impact.anon_text') }}</p>
+    <div class="row-gap">
+      <a class="btn btn-soft" href="{{ url_for('main.signup', next='/impact') }}">{{ t('nav.signup') }}</a>
+      <a class="btn btn-quiet" href="{{ url_for('main.login', next='/impact') }}">{{ t('nav.signin') }}</a>
+    </div>
+  </section>
+  {% include "_track_form.html" %}
+{% else %}
+  <section class="impact-hero">
+    <p class="eyebrow">{{ t('impact.hello', name=user.display_name or user.org or user.username) }}</p>
+    <h1>{{ t('impact.title') }}</h1>
+    <p>{{ t('impact.lead') }}</p>
+    <div class="impact-stats">
+      <div class="stat"><span class="stat-n">{{ stats.reports }}</span><span class="stat-l">{{ t('impact.s_reports') }}</span></div>
+      <div class="stat"><span class="stat-n" dir="ltr">{{ stats.donation_total|rs }}</span><span class="stat-l">{{ t('impact.s_donated') }}</span></div>
+      <div class="stat"><span class="stat-n">{{ upcoming|length }}</span><span class="stat-l">{{ t('impact.s_upcoming') }}</span></div>
+      <div class="stat"><span class="stat-n">{{ stats.hours|num }}</span><span class="stat-l">{{ t('impact.s_hours') }}</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>{{ t('impact.badges') }}</h2>
+    <div class="badges">
+      {% for b in badges %}
+      <div class="badge-card b-{{ b.key }} {% if b.earned %}earned{% endif %}">
+        <span class="medal">{{ icon({'water': 'drop', 'green': 'leaf', 'helping': 'hand'}[b.key]) }}</span>
+        <strong>{{ t('badge.' + b.key) }}</strong>
+        <small>{{ t('badge.' + b.key + '_how') }}</small>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if recommended %}
+  <section class="card">
+    <h2>{{ t('impact.recommended') }}</h2>
+    <ul class="list">
+      {% for x in recommended %}
+      <li>
+        <span class="mini-thumb cat-bg-{{ group_of(x.c.category) }}">{{ icon(cat_icon(x.c.category)) }}</span>
+        <span class="grow"><strong>{{ x.c.headline }}</strong><small>{{ x.c.org }} · {{ x.c.place }}{% if x.c.event_date %} · {{ x.c.event_date|eventday }}{% endif %}</small>
+          {% if x.why %}<small>{{ t('impact.why') }} {% for w in x.why %}{{ t('impact.why_' + w) }}{% if not loop.last %}, {% endif %}{% endfor %}</small>{% endif %}</span>
+        <a class="btn btn-soft btn-sm" href="{{ url_for('main.volunteer', code=x.c.code) }}">{{ t('post.volunteer') }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="card" id="updates">
+    <h2>{{ t('impact.updates') }}</h2>
+    {% if feed %}
+    <ul class="list">
+      {% for item in feed %}
+      <li>
+        {% if item.kind == 'update' %}
+          <span class="mini-thumb cat-bg-all">{{ icon('bell') }}</span>
+          <span class="grow"><strong>{{ item.row.org }}: {{ item.row.body|truncate(90) }}</strong><small><a href="{{ url_for('main.campaign', code=item.row.code, tab='updates') }}">{{ item.row.headline }}</a> · {{ item.when|ago }}</small></span>
+        {% else %}
+          <span class="mini-thumb cat-bg-water">{{ icon('file') }}</span>
+          <span class="grow"><strong>{{ t('act.' + item.row.action) }}</strong><small><a href="{{ url_for('main.detail', code=item.row.code) }}" dir="ltr">{{ item.row.code }}</a> · {{ item.when|ago }}</small></span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">{{ t('impact.no_updates') }}</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>{{ t('impact.my_reports') }}</h2>
+    {% if reports %}
+    <ul class="list">
+      {% for r in reports %}
+      <li>
+        <span class="mini-thumb cat-bg-{{ group_of(r.category) }}">{{ icon(cat_icon(r.category)) }}</span>
+        <span class="grow"><a href="{{ url_for('main.detail', code=r.code) }}"><strong>{{ t('cat.' + r.category) }} · {{ r.place }}</strong></a><small><span dir="ltr">{{ r.code }}</span> · {{ r.created|day }}</small></span>
+        {{ status_badge(r) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">{{ t('impact.no_reports') }} <a href="{{ url_for('main.report') }}">{{ t('nav.report') }}</a></p>{% endif %}
+  </section>
+
+  {% if evidence %}
+  <section class="card">
+    <h2>{{ t('impact.evidence') }}</h2>
+    {% for r in evidence %}
+    <p><a href="{{ url_for('main.detail', code=r.code) }}">{{ t('cat.' + r.category) }} · {{ r.place }}</a></p>
+    <div class="photos">
+      {% if r.photo_public %}<figure><figcaption>{{ t('case.before') }}</figcaption><img src="{{ url_for('main.photo', code=r.code, which='before') }}" alt="{{ t('case.before') }}"></figure>{% endif %}
+      <figure><figcaption>{{ t('case.after') }}</figcaption><img src="{{ url_for('main.photo', code=r.code, which='after') }}" alt="{{ t('case.after') }}"></figure>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>{{ t('impact.donations') }} <span class="muted">· <span dir="ltr">Rs {{ stats.donation_total|rs }}</span></span></h2>
+    {% if donations %}
+    <ul class="list">
+      {% for d in donations %}
+      <li><span class="mini-thumb cat-bg-{{ group_of(d.category) }}">{{ icon('coins') }}</span>
+        <span class="grow"><a href="{{ url_for('main.campaign', code=d.code) }}"><strong>{{ d.headline }}</strong></a><small>{{ d.org }} · {{ d.created|day }} · {{ t('impact.demo_payment') }}</small></span>
+        <strong dir="ltr">Rs {{ d.amount|rs }}</strong></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">{{ t('impact.no_donations') }}</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>{{ t('impact.volunteering') }}</h2>
+    {% if upcoming or attended %}
+    <ul class="list">
+      {% for s in upcoming %}
+      <li><span class="mini-thumb cat-bg-environment">{{ icon('calendar') }}</span>
+        <span class="grow"><a href="{{ url_for('main.campaign', code=s.code) }}"><strong>{{ s.headline }}</strong></a><small>{{ t('role_v.' + s.role) }} · {{ s.event_date|eventday }}{% if s.event_start %} · <span dir="ltr">{{ s.event_start }}</span>{% endif %} · {{ s.place }}</small></span>
+        <span class="badge">{{ t('vstatus.' + s.status) }}</span></li>
+      {% endfor %}
+      {% for s in attended %}
+      <li><span class="mini-thumb cat-bg-all">{{ icon('check') }}</span>
+        <span class="grow"><strong>{{ s.headline }}</strong><small>{{ t('role_v.' + s.role) }} · {{ s.event_date|eventday }}</small></span>
+        <span class="badge status-confirmed">{{ t('impact.hours', n=s.hours|num) }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">{{ t('impact.no_volunteering') }} <a href="{{ url_for('main.explore', tab='volunteer') }}">{{ t('explore.volunteer') }}</a></p>{% endif %}
+  </section>
+
+  {% if saved or saved_reports %}
+  <section>
+    <h2>{{ t('impact.saved') }}</h2>
+    <div class="feed">{% for card in saved %}{{ campaign_post(card) }}{% endfor %}</div>
+    {% if saved_reports %}
+    <ul class="list card">{% for r in saved_reports %}<li><span class="grow"><a href="{{ url_for('main.detail', code=r.code) }}">{{ t('cat.' + r.category) }} · {{ r.place }}</a></span>{{ status_badge(r) }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% include "_track_form.html" %}
+{% endif %}
+{% endblock %}

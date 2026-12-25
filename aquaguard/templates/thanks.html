@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, progress_rows with context %}
+{% block title %}{{ t('thanks.title') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<section class="sheet center">
+  <div class="big-check">{{ icon('check') }}</div>
+  <h1>{{ t('thanks.title') }}</h1>
+  <p class="lead">{{ t('thanks.text', amount=d.amount|rs, campaign=c.headline) }}</p>
+  <div class="demo-banner">{{ icon('alert') }}<span>{{ t('thanks.demo') }}</span></div>
+  <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
+  <p class="hint">{{ t('thanks.ref', ref='DEMO-' ~ '%06d'|format(d.id), date=d.created|day(true)) }}</p>
+  <div class="row-gap row-center">
+    <a class="btn btn-primary" href="{{ url_for('main.impact') }}">{{ t('nav.impact') }}</a>
+    <a class="btn btn-quiet" href="{{ url_for('main.campaign', code=c.code) }}">{{ t('thanks.back') }}</a>
+  </div>
+</section>
+{% endblock %}

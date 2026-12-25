@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, avatar, cat_chip, react_button, share_button, progress_rows, event_line, status_badge with context %}
+{% from "_comments.html" import comments_panel with context %}
+{% block title %}{{ c.headline }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-mid{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.home') }}">{{ icon('back') }}{{ t('nav.back_feed') }}</a>
+
+{% if c.status not in ('live', 'closed') %}
+  <p class="warn">Preview: this campaign is <strong>{{ c.status }}</strong> and is not public yet.{% if c.review_note %} Reviewer note: {{ c.review_note }}{% endif %}</p>
+{% endif %}
+
+<div class="hero">
+  <div class="carousel" data-carousel>
+    {% for p in card.photos %}
+      <div class="slide"><img src="{{ url_for('main.campaign_photo', code=c.code, index=loop.index0) }}" alt="{{ t('post.photo_alt', what=t('cat.' + c.category), place=c.place) }}"></div>
+    {% else %}
+      <div class="slide slide-empty cat-bg-{{ group_of(c.category) }}">{{ icon(cat_icon(c.category)) }}</div>
+    {% endfor %}
+  </div>
+  {{ cat_chip(c.category, 'chip-on-photo') }}
+  {% if card.photos|length > 1 %}<span class="counter" data-counter>1/{{ card.photos|length }}</span>{% endif %}
+  <div class="post-overlay">
+    <h1 class="post-title">{{ c.headline }}</h1>
+    <p class="post-caption">{{ c.caption }}</p>
+  </div>
+</div>
+{% if c.credit %}<p class="credit">{{ c.credit }}</p>{% endif %}
+
+<div class="org-line">
+  <a href="{{ url_for('main.org_profile', uid=c.ngo_id) }}" class="ring">{{ avatar(c.org, c.ngo_id, 'md') }}</a>
+  <div class="post-meta">
+    <a class="post-name" href="{{ url_for('main.org_profile', uid=c.ngo_id) }}">{{ c.org }}{% if c.verified_at %}<span class="verified">{{ icon('verified') }}</span>{% endif %}</a>
+    <p class="post-sub">{{ t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ (c.published_at or c.created)|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
+  </div>
+  {% if c.status in ('live', 'closed') and c.verified_at %}
+  <form method="post" action="{{ url_for('main.follow', org_id=c.ngo_id) }}" class="js-follow">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+    <button class="btn btn-sm {{ 'btn-quiet is-on' if c.ngo_id in followed else 'btn-soft' }}" data-on="{{ t('org.following') }}" data-off="{{ t('org.follow') }}">{{ t('org.following') if c.ngo_id in followed else t('org.follow') }}</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if c.status in ('live', 'closed') %}
+<div class="post-actions">
+  {{ react_button('campaign', c.id, 'like', 'like' in card.mine, card.counts.like, t('post.like'), 'heart') }}
+  <a class="act" href="#comments">{{ icon('comment') }}<span class="n">{{ card.counts.comments }}</span></a>
+  {{ share_button('campaign', c.id, card.counts.shares, url_for('main.campaign', code=c.code)) }}
+  <span class="spacer"></span>
+  {{ react_button('campaign', c.id, 'save', 'save' in card.mine, none, t('post.save'), 'save') }}
+</div>
+{% endif %}
+
+<section class="card">
+  <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
+  <div class="stat-strip">
+    {% if c.funding_target %}<div class="stat"><span class="stat-n">{{ c.donors }}</span><span class="stat-l">{{ t('campaign.donors') }}</span></div>{% endif %}
+    {% if c.volunteer_target %}<div class="stat"><span class="stat-n">{{ c.volunteers }}/{{ c.volunteer_target }}</span><span class="stat-l">{{ t('campaign.volunteers') }}</span></div>{% endif %}
+    {% if spent %}<div class="stat"><span class="stat-n" dir="ltr">{{ spent|rs }}</span><span class="stat-l">{{ t('campaign.receipts') }}</span></div>{% endif %}
+    {% if mine.donated %}<div class="stat stat-good"><span class="stat-n" dir="ltr">{{ mine.donated|rs }}</span><span class="stat-l">{{ t('campaign.you_gave') }}</span></div>{% endif %}
+  </div>
+  {% if card.fund_pct >= 100 %}<p class="callout">{{ t('campaign.funded_note') }}</p>{% endif %}
+  {% if mine.signup %}<p class="ok">{{ t('campaign.you_volunteer', role=t('role_v.' + mine.signup.role), status=t('vstatus.' + mine.signup.status)) }}</p>{% endif %}
+  {{ event_line(c) }}
+</section>
+
+{% if c.status == 'live' %}
+<div class="sticky-cta">
+  {% if c.funding_target %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
+  {% if c.volunteer_target and event_open %}<a class="btn btn-outline" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+</div>
+{% elif c.status == 'closed' %}
+<p class="callout">{{ t('campaign.closed') }}</p>
+{% endif %}
+
+<nav class="tabs" aria-label="{{ t('campaign.sections') }}">
+  {% for key in ('about', 'updates', 'impact') %}
+    <a href="{{ url_for('main.campaign', code=c.code, tab=key) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ t('campaign.tab_' + key) }}{% if key == 'updates' and updates %} ({{ updates|length }}){% endif %}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == 'about' %}
+  <section class="card">
+    <h2>{{ t('campaign.problem') }}</h2>
+    <p dir="auto">{{ c.problem }}</p>
+    {% if report %}<p><a href="{{ url_for('main.detail', code=report.code) }}">{{ icon('file') }} {{ t('campaign.see_report', code=report.code) }}</a></p>{% endif %}
+    <h2>{{ t('campaign.plan') }}</h2>
+    <p dir="auto">{{ c.plan }}</p>
+  </section>
+  {% if budget %}
+  <section class="card">
+    <h2>{{ t('campaign.budget') }}</h2>
+    <div class="table-wrap">
+      <table class="cases budget">
+        <thead><tr><th>{{ t('campaign.item') }}</th><th>{{ t('campaign.amount') }}</th></tr></thead>
+        <tbody>
+          {% for b in budget %}<tr><td dir="auto">{{ b.item }}</td><td class="num" dir="ltr">Rs {{ b.amount|rs }}</td></tr>{% endfor %}
+          <tr><th>{{ t('campaign.total') }}</th><th class="num" dir="ltr">Rs {{ budget|sum(attribute='amount')|rs }}</th></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">{{ t('campaign.budget_note') }}</p>
+  </section>
+  {% endif %}
+  {% if timeline %}
+  <section class="card">
+    <h2>{{ t('campaign.timeline') }}</h2>
+    <ol class="steps-list">{% for s in timeline %}<li><b dir="auto">{{ s.when }}</b><span dir="auto">{{ s.what }}</span></li>{% endfor %}</ol>
+  </section>
+  {% endif %}
+  {% if roles %}
+  <section class="card">
+    <h2>{{ t('campaign.roles') }}</h2>
+    <ul class="list">
+      {% for r_ in roles %}
+      <li><span class="grow"><strong>{{ t('role_v.' + r_.row.role) }}</strong><small>{{ t('role_v.' + r_.row.role + '_d') }}{% if r_.row.qualified_only %} · {{ t('volunteer.qualified_only') }}{% endif %}</small></span><span class="role-left">{{ t('volunteer.left', n=r_.left, total=r_.row.slots) }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if c.eligibility %}<h3>{{ t('volunteer.eligibility') }}</h3><p dir="auto">{{ c.eligibility }}</p>{% endif %}
+    {% if c.safety %}<h3>{{ t('volunteer.safety') }}</h3><p dir="auto">{{ c.safety }}</p>{% endif %}
+  </section>
+  {% endif %}
+  <section class="card">
+    <h2>{{ t('campaign.ngo') }}</h2>
+    <p><strong>{{ c.org }}</strong>{% if c.tagline %} · {{ c.tagline }}{% endif %}</p>
+    {% if c.verified_at %}<p class="muted">{{ t('case.verified', reg=c.reg_no, authority=c.authority, date=c.verified_at|day) }}</p>{% endif %}
+    {% if c.payment_info %}
+    <div class="demo-banner">{{ icon('shield') }}<span>{{ t('campaign.real_money', channel=c.payment_info) }}</span></div>
+    {% endif %}
+  </section>
+{% elif tab == 'updates' %}
+  <section class="card">
+    {% for u in updates %}
+      <article class="update">
+        <p class="update-head"><span class="kind-chip kind-{{ u.kind }}">{{ t('update.' + u.kind) }}</span> {{ u.org }} · {{ u.created|ago }}{% if u.amount %} · <span dir="ltr">Rs {{ u.amount|rs }}</span>{% endif %}</p>
+        <p dir="auto">{{ u.body }}</p>
+        {% if u.photo_pub %}<img src="{{ url_for('main.update_photo', uid=u.id) }}" alt="{{ t('update.' + u.kind) }}" loading="lazy">{% endif %}
+      </article>
+    {% else %}
+      <p class="muted">{{ t('campaign.no_updates') }}</p>
+    {% endfor %}
+  </section>
+{% else %}
+  <section class="card">
+    <h2>{{ t('campaign.before_after') }}</h2>
+    <div class="photos">
+      {% if report and report.photo_public and report.photo %}
+        <figure><figcaption>{{ t('case.before') }}</figcaption><img src="{{ url_for('main.photo', code=report.code, which='before') }}" alt="{{ t('case.before') }}"></figure>
+      {% elif card.photos %}
+        <figure><figcaption>{{ t('case.before') }}</figcaption><img src="{{ url_for('main.campaign_photo', code=c.code, index=0) }}" alt="{{ t('case.before') }}"></figure>
+      {% endif %}
+      {% if report and report.status == 'confirmed' and report.proof_pub %}
+        <figure><figcaption>{{ t('case.after') }}</figcaption><img src="{{ url_for('main.photo', code=report.code, which='after') }}" alt="{{ t('case.after') }}"></figure>
+      {% endif %}
+      {% for u in evidence %}
+        <figure><figcaption>{{ t('update.evidence') }} · {{ u.created|day }}</figcaption><img src="{{ url_for('main.update_photo', uid=u.id) }}" alt="{{ t('update.evidence') }}"></figure>
+      {% endfor %}
+    </div>
+    {% if not evidence and not (report and report.status == 'confirmed') %}<p class="muted">{{ t('campaign.no_after') }}</p>{% endif %}
+    {% if report %}
+    <h3>{{ t('campaign.case_status') }}</h3>
+    <p>{{ status_badge(report) }} <a href="{{ url_for('main.detail', code=report.code) }}" dir="ltr">{{ report.code }}</a></p>
+    <p class="hint">{{ t('campaign.verified_note') }}</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if c.status in ('live', 'closed') %}{{ comments_panel(comments, 'campaign', c.id) }}{% endif %}
+{% endblock %}

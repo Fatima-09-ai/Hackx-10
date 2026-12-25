@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% block title %}{{ t('nav.signup') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+<div class="auth">
+  <section class="sheet">
+    <div class="auth-brand">
+      <span class="brand-mark">{{ icon('logo') }}</span>
+      <h1>{{ t('signup.title') }}</h1>
+      <p class="muted">{{ t('signup.lead') }}</p>
+    </div>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ t('signup.display_name') }}<input name="display_name" maxlength="60" value="{{ form.get('display_name', '') }}" required autocomplete="nickname"></label>
+      <label>{{ t('login.username') }}<input name="username" maxlength="40" value="{{ form.get('username', '') }}" required dir="ltr" autocomplete="username"></label>
+      <label>{{ t('signup.password') }}<input type="password" name="password" minlength="10" required dir="ltr" autocomplete="new-password"></label>
+      <label>{{ t('signup.city') }}<input name="city" maxlength="60" value="{{ form.get('city', '') }}" placeholder="Lahore"></label>
+      <p class="hint">{{ t('signup.privacy') }}</p>
+      <button class="btn btn-primary btn-block">{{ t('signup.submit') }}</button>
+    </form>
+    <p class="hint center">{{ t('signup.have') }} <a href="{{ url_for('main.login') }}">{{ t('nav.signin') }}</a></p>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
+{% from "_campaign_fields.html" import plan_fields with context %}
+{% block title %}Edit {{ c.code }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-mid{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.ngo_portal') }}#campaigns">{{ icon('back') }}NGO portal</a>
+<header class="page-head">
+  <div>
+    <p class="eyebrow">Campaign <span dir="ltr">{{ c.code }}</span>{% if c.report_id %} · from a matched case{% endif %}</p>
+    <h1>{{ c.headline }}</h1>
+  </div>
+  <span class="badge cstatus-{{ c.status }}">{{ c.status }}</span>
+</header>
+{% if c.review_note %}<p class="warn">Reviewer note: {{ c.review_note }}</p>{% endif %}
+
+<section class="panel ai-box" id="campaign-agent" {% if running %}data-agent-url="{{ url_for('main.api_campaign_agent', code=c.code) }}"{% endif %}>
+  <div class="panel-head"><h2>AI campaign draft</h2><span class="ai-label">{{ icon('cpu') }}{{ draft.engine == 'claude' and 'Claude' or 'Local factual template' }}</span></div>
+  <div class="agent">
+    {% for phase, steps in steps %}{% for s in steps %}
+      <div class="agent-step s-{{ s.status }}">
+        <span class="state">{% if s.status == 'done' %}{{ icon('check') }}{% elif s.status in ('failed', 'skipped') %}{{ icon('x') }}{% endif %}</span>
+        <span><strong>Write headline and caption · <span class="muted">{{ s.status }}</span></strong>{% if s.summary %}<small>{{ s.summary }}</small>{% endif %}</span>
+      </div>
+    {% endfor %}{% endfor %}
+  </div>
+  {% if draft.note %}<p class="warn">{{ draft.note }}</p>{% endif %}
+  <p class="hint">The draft uses only facts you and the reviewer provided: the verified problem, your plan, targets and timeline. Check every word before you submit.</p>
+</section>
+
+{% if c.status == 'draft' %}
+<form method="post" enctype="multipart/form-data" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="panel form">
+    <label>Headline (catchy, factual, up to 80 characters)<input name="headline" maxlength="80" value="{{ form.get('headline', c.headline) }}" required></label>
+    <label>Caption<textarea name="caption" rows="4" maxlength="600" required>{{ form.get('caption', c.caption) }}</textarea></label>
+    <label>Action plan<textarea name="plan" rows="3" maxlength="600" required>{{ form.get('plan', c.plan) }}</textarea></label>
+    <p class="field-label">Problem (from the verified report)</p>
+    <p class="hint">{{ c.problem }}</p>
+    <p class="field-label">Photos</p>
+    <div class="photo-row">
+      {% for p in photos %}
+      <figure><img src="{{ url_for('main.campaign_photo', code=c.code, index=loop.index0) }}" alt="Campaign photo {{ loop.index }}">
+        <label class="check"><input type="checkbox" name="remove_photo" value="{{ loop.index0 }}"> Remove</label></figure>
+      {% else %}<p class="muted">No photos yet.</p>{% endfor %}
+    </div>
+    <label>Add photos (up to 4 in total)<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple></label>
+  </section>
+  {% set role_slots = {} %}
+  {% for key, r_ in current_roles.items() %}{% set _ = role_slots.update({key: r_.row.slots}) %}{% endfor %}
+  {{ plan_fields(form, budget, timeline, role_slots, c, budget_lines, timeline_lines, roles_templates) }}
+  <div class="row-gap">
+    <button class="btn btn-quiet" name="action" value="save">Save draft</button>
+    <button class="btn btn-quiet" name="action" value="regenerate" formnovalidate>{{ icon('cpu') }}<span>Redraft with AI</span></button>
+    <button class="btn btn-primary" name="action" value="submit">Approve and submit for review</button>
+  </div>
+</form>
+{% else %}
+  <p class="callout">This campaign is {{ c.status }}. <a href="{{ url_for('main.campaign', code=c.code) }}">Preview it</a>.</p>
+{% endif %}
+{% endblock %}

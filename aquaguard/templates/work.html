@@ -1,16 +1,28 @@
 {% extends "base.html" %}
-{% from "_macros.html" import case_table with context %}
+{% from "_macros.html" import icon, case_table with context %}
 {% block title %}{{ t('nav.work') }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-wide{% endblock %}
 {% block body %}
-<h1>{{ t('nav.work') }}</h1>
-{% if user.role == 'ngo' %}
-  <p class="lead">{{ user.org }}{% if verified %} · verified{% endif %}</p>
-  {% if not verified %}<p class="warn">Your NGO is not verified yet. An admin must check your registration with the provincial charity authority before you can claim cases.</p>{% endif %}
-{% else %}
-  <p class="lead">Approve or reject new reports, merge duplicates, and check fixes that NGOs report. You cannot claim or fix cases yourself.</p>
+<header class="page-head">
+  <div>
+    <h1>{{ t('nav.work') }}</h1>
+    {% if user.role == 'authority' %}
+      <p class="lead">{{ user.org }}: cases the AquaGuard agent routed to your office. Mark work as started, post updates and submit the resolution with an after photo. A reviewer verifies it independently.</p>
+    {% else %}
+      <p class="lead">Review AI-analysed reports, confirm the category and route, merge duplicates, approve campaigns and verify resolutions. You cannot claim or fix cases yourself.</p>
+    {% endif %}
+  </div>
+</header>
+
+{% if campaigns %}
+<section class="panel staff">
+  <h2>Campaigns waiting for approval <span class="muted">({{ campaigns|length }})</span></h2>
+  {% from "_campaign_queue.html" import campaign_queue with context %}{{ campaign_queue(campaigns) }}
+</section>
 {% endif %}
+
 {% for title, rows in groups %}
-  <section>
+  <section class="panel">
     <h2>{{ title }} <span class="muted">({{ rows|length }})</span></h2>
     {{ case_table(rows, 'Nothing here right now.') }}
   </section>

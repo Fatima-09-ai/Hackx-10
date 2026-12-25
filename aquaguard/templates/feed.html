@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, avatar, campaign_post, report_post, mini_campaign with context %}
+{% block page_class %}page-feed{% endblock %}
+{% block body %}
+<h1 class="sr-only">{{ t('feed.title') }}</h1>
+
+<nav class="feed-tabs" aria-label="{{ t('feed.tabs') }}">
+  {% for key in ('foryou', 'nearby', 'following') %}
+    <a href="{{ url_for('main.home', tab=key, cat=group or None) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ t('feed.' + key) }}</a>
+  {% endfor %}
+</nav>
+
+<div class="stories" role="list" aria-label="{{ t('feed.categories') }}">
+  <a role="listitem" class="story {% if not group %}is-on{% endif %}" href="{{ url_for('main.home', tab=tab) }}">
+    <span class="story-ring"><span class="story-circle cat-bg-all">{{ icon('explore') }}</span></span><span class="story-label">{{ t('group.all') }}</span>
+  </a>
+  {% for g_ in groups %}
+  <a role="listitem" class="story {% if group == g_ %}is-on{% endif %}" href="{{ url_for('main.home', tab=tab, cat=g_) }}">
+    <span class="story-ring"><span class="story-circle cat-bg-{{ g_ }}">{{ icon(group_icons[g_]) }}</span></span><span class="story-label">{{ t('group.' + g_) }}</span>
+  </a>
+  {% endfor %}
+</div>
+
+{% if need_location %}
+  <section class="empty-card">
+    {{ icon('locate', 'empty-ic') }}
+    <h2>{{ t('feed.nearby_title') }}</h2>
+    <p>{{ t('feed.nearby_text') }}</p>
+    <button type="button" class="btn btn-primary" data-near-url="{{ url_for('main.home', tab='nearby', cat=group or None) }}">{{ icon('locate') }}<span>{{ t('feed.use_location') }}</span></button>
+    {% if not user %}<p class="hint">{{ t('feed.nearby_city') }} <a href="{{ url_for('main.signup') }}">{{ t('nav.signup') }}</a></p>{% endif %}
+  </section>
+{% elif need_follow %}
+  <section class="empty-card">
+    {{ icon('users', 'empty-ic') }}
+    <h2>{{ t('feed.follow_title') }}</h2>
+    <p>{{ t('feed.follow_text') }}</p>
+    {% if not user %}<a class="btn btn-primary" href="{{ url_for('main.login', next=request.full_path.rstrip('?')) }}">{{ t('nav.signin') }}</a>{% endif %}
+  </section>
+{% endif %}
+
+{% if near and tab == 'nearby' %}<p class="feed-note">{{ icon('pin') }} {{ t('feed.near_note', where=t('feed.your_location') if near_label == 'device' else near_label) }}</p>{% endif %}
+
+<div class="feed">
+  {% for card in cards %}
+    {% if card.type == 'campaign' %}{{ campaign_post(card, lead=loop.first) }}{% else %}{{ report_post(card) }}{% endif %}
+  {% else %}
+    {% if not need_location and not need_follow %}
+    <section class="empty-card">
+      {{ icon('leaf', 'empty-ic') }}
+      <h2>{{ t('feed.empty_title') }}</h2>
+      <p>{{ t('feed.empty_text') }}</p>
+      <a class="btn btn-primary" href="{{ url_for('main.report') }}">{{ icon('plus') }}<span>{{ t('nav.report') }}</span></a>
+    </section>
+    {% endif %}
+  {% endfor %}
+</div>
+
+{% if more %}
+<p class="load-more"><a class="btn btn-quiet" href="{{ url_for('main.home', tab=tab, cat=group or None, page=page + 1, near=request.args.get('near')) }}">{{ t('feed.more') }}</a></p>
+{% endif %}
+{% endblock %}
+
+{% block aside %}
+<aside class="rail" aria-label="{{ t('feed.suggestions') }}">
+  {% if not user %}
+  <section class="rail-card rail-hero">
+    <p class="eyebrow">{{ t('app.slogan') }}</p>
+    <h2>{{ t('rail.join_title') }}</h2>
+    <p>{{ t('rail.join_text') }}</p>
+    <div class="row-gap">
+      <a class="btn btn-primary btn-sm" href="{{ url_for('main.signup') }}">{{ t('nav.signup') }}</a>
+      <a class="btn btn-quiet btn-sm" href="{{ url_for('main.login') }}">{{ t('nav.signin') }}</a>
+    </div>
+  </section>
+  {% endif %}
+  {% if side.orgs %}
+  <section class="rail-card">
+    <h2 class="rail-title">{{ t('rail.ngos') }}</h2>
+    {% for o in side.orgs %}
+    <div class="rail-row">
+      <a href="{{ url_for('main.org_profile', uid=o.id) }}">{{ avatar(o.org, o.id, 'sm') }}</a>
+      <a class="rail-text" href="{{ url_for('main.org_profile', uid=o.id) }}"><strong>{{ o.org }}</strong><small>{{ o.city }}{% if o.demo %} · {{ t('post.demo') }}{% endif %}</small></a>
+      <form method="post" action="{{ url_for('main.follow', org_id=o.id) }}" class="js-follow">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+        <button class="link-btn" data-on="{{ t('org.following') }}" data-off="{{ t('org.follow') }}">{{ t('org.follow') }}</button>
+      </form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% if side.volunteer %}
+  <section class="rail-card">
+    <h2 class="rail-title">{{ t('rail.volunteer') }}</h2>
+    {% for c in side.volunteer %}{{ mini_campaign(c) }}{% endfor %}
+  </section>
+  {% endif %}
+  {% if side.urgent %}
+  <section class="rail-card">
+    <h2 class="rail-title">{{ t('rail.urgent') }}</h2>
+    {% for r in side.urgent %}
+    <a class="mini" href="{{ url_for('main.detail', code=r.code) }}">
+      <span class="mini-thumb cat-bg-{{ group_of(r.category) }}">{{ icon(cat_icon(r.category)) }}</span>
+      <span class="mini-text"><strong>{{ t('cat.' + r.category) }}</strong><small>{{ r.place }} · {{ t('status.' + r.status) }}</small></span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <p class="rail-foot">{{ t('rail.foot') }}</p>
+</aside>
+{% endblock %}

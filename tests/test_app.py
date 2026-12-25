@@ -25,7 +25,7 @@ def public_codes(client):
 def test_full_leak_loop_with_follow_up_reopen(app, client):
     code = code_from(submit_leak(client, blocked=True))
     r = report_row(app, code)
-    assert r["status"] == "new" and r["level"] == "medium"        # spread 2 + blocked 2 = 4
+    assert r["status"] == "analyzed" and r["level"] == "medium"   # spread 2 + blocked 2 = 4
     assert code not in public_codes(client)                        # not public before review
 
     rev = login(app.test_client(), "rev")
@@ -122,7 +122,7 @@ def test_non_image_upload_is_refused(client):
 def test_role_boundaries(app, client):
     code = code_from(submit_leak(client))
     assert post(client, f"/r/{code}/review", decision="approve", cause="pipe").status_code == 302
-    assert report_row(app, code)["status"] == "new"                # public was sent to sign-in
+    assert report_row(app, code)["status"] == "analyzed"           # public was sent to sign-in
 
     ngo = login(app.test_client(), "ngo1")
     assert post(ngo, f"/r/{code}/review", decision="approve", cause="pipe").status_code == 403

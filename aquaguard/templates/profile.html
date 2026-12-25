@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, avatar with context %}
+{% block title %}{{ t('nav.profile') }} · {{ t('app.name') }}{% endblock %}
+{% block body %}
+{% if not user %}
+  <section class="sheet center">
+    <div class="auth-brand"><span class="brand-mark">{{ icon('logo') }}</span></div>
+    <h1>{{ t('profile.guest_title') }}</h1>
+    <p class="lead">{{ t('profile.guest_text') }}</p>
+    <div class="row-gap row-center">
+      <a class="btn btn-primary" href="{{ url_for('main.signup') }}">{{ t('nav.signup') }}</a>
+      <a class="btn btn-quiet" href="{{ url_for('main.login') }}">{{ t('nav.signin') }}</a>
+    </div>
+  </section>
+{% else %}
+  <header class="profile-head">
+    {{ avatar(user.display_name or user.org or user.username, user.id, 'lg') }}
+    <div>
+      <h1>{{ user.display_name or user.org or user.username }}</h1>
+      <p class="muted"><span dir="ltr">@{{ user.username }}</span> · {{ t('role.' + user.role) }}{% if user.city %} · {{ user.city }}{% endif %}</p>
+    </div>
+  </header>
+
+  {% if user.role == 'ngo' %}
+    <p><a class="btn btn-primary" href="{{ url_for('main.ngo_portal') }}">{{ icon('briefcase') }}<span>{{ t('nav.ngo') }}</span></a>
+       {% if user.verified_at %}<a class="btn btn-quiet" href="{{ url_for('main.org_profile', uid=user.id) }}">{{ t('profile.public_page') }}</a>{% endif %}</p>
+  {% elif user.role in ('reviewer', 'authority') %}
+    <p><a class="btn btn-primary" href="{{ url_for('main.work') }}">{{ icon('clipboard') }}<span>{{ t('nav.work') }}</span></a></p>
+  {% elif user.role == 'admin' %}
+    <p><a class="btn btn-primary" href="{{ url_for('main.admin') }}">{{ icon('settings') }}<span>{{ t('nav.admin') }}</span></a></p>
+  {% endif %}
+
+  <section class="card">
+    <h2>{{ t('profile.edit') }}</h2>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ t('signup.display_name') }}<input name="display_name" maxlength="60" value="{{ user.display_name or user.org or '' }}" required></label>
+      <label>{{ t('signup.city') }}
+        <input name="city" maxlength="60" list="cities" value="{{ user.city or '' }}">
+        <datalist id="cities">{% for c in cities %}<option value="{{ c }}">{% endfor %}</datalist>
+      </label>
+      <fieldset>
+        <legend>{{ t('profile.interests') }}</legend>
+        <div class="choice-row">
+          {% for g_ in groups %}
+          <label class="choice"><input type="checkbox" name="interests" value="{{ g_ }}" {% if g_ in interests %}checked{% endif %}>{{ icon(GROUP_ICONS[g_]) }}<span>{{ t('group.' + g_) }}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <label>{{ t('profile.skills') }}<input name="skills" maxlength="200" value="{{ user.skills or '' }}" placeholder="{{ t('profile.skills_ph') }}"></label>
+      <label>{{ t('profile.availability') }}<input name="availability" maxlength="100" value="{{ user.availability or '' }}" placeholder="{{ t('profile.availability_ph') }}"></label>
+      <p class="hint">{{ t('profile.privacy') }}</p>
+      <div><button class="btn btn-primary">{{ t('profile.save') }}</button></div>
+    </form>
+  </section>
+{% endif %}
+
+<section class="card">
+  <h2>{{ t('nav.language') }}</h2>
+  <div class="langs">{{ icon('globe') }}{% for code, info in LANGS.items() %}<a href="{{ url_for('main.set_lang', code=code) }}" lang="{{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ info.name }}</a>{% endfor %}</div>
+</section>
+
+{% if user %}
+<form method="post" action="{{ url_for('main.logout') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn btn-quiet btn-block">{{ icon('logout') }}<span>{{ t('nav.signout') }}</span></button>
+</form>
+{% endif %}
+{% endblock %}

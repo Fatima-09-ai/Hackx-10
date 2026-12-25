@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon with context %}
 {% block body %}
-<h1>{{ t('error.title') }}</h1>
-<p class="lead">{{ message }}</p>
-<p><a class="button button-quiet" href="{{ url_for('main.home') }}">{{ t('error.home') }}</a></p>
+<section class="empty-card">
+  {{ icon('alert', 'empty-ic') }}
+  <h1>{{ t('error.title') }}</h1>
+  <p>{{ message }}</p>
+  <a class="btn btn-primary" href="{{ url_for('main.home') }}">{{ t('error.home') }}</a>
+</section>
 {% endblock %}

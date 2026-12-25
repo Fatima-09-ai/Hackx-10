@@ -18,7 +18,7 @@ LAHORE = {"latitude": "31.520000", "longitude": "74.350000"}
 @pytest.fixture
 def app(tmp_path):
     app = create_app(tmp_path)
-    app.config["TESTING"] = True
+    app.config.update(TESTING=True, AGENT_SYNC=True, AI_ENGINE="local")
     for username, role, org, verified in [
         ("rev", "reviewer", None, False),
         ("adm", "admin", None, False),

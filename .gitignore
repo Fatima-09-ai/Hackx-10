@@ -7,3 +7,10 @@ dataset/water/*
 dataset/no_water/*
 !dataset/water/.keep
 !dataset/no_water/.keep
+.env
+*.env
+.venv/
+*.sqlite
+*.db
+*.db-wal
+*.db-shm

@@ -65,8 +65,9 @@ Use two browser windows (one private) so you can be the public in one and staff 
    bars, category stories, For You / Nearby / Following. Say clearly that NGOs and payments are fictional.
 2. **Campaign page**: open "Cleaner streets for Lahore". Show About (plan, budget, timeline, roles),
    Updates and Impact tabs.
-3. **Citizen** (`citizen`): donate Rs 500 (simulated, labelled), register as a volunteer, open
-   **My Impact** to see the donation, upcoming activity and badges.
+3. **Citizen** (`citizen`): donate Rs 500 (simulated, labelled), register as a volunteer for
+   "Plant today. Shade tomorrow." (she is already on the Lahore cleanup team), then open
+   **My Impact** to see the donation, upcoming activities and badges.
 4. **Report** (`/report`): type "garbage dumped near the school, we need bins" and watch the AI
    suggest the category; submit with any photo. The case page shows the agent's real step-by-step progress.
 5. **Reviewer** (`reviewer`): open the new report (or `AG-LHR009`). Show the AI analysis (predictions

@@ -1,7 +1,7 @@
 """NGO portal, campaign approval, case PDFs and the admin dashboard (English only)."""
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.security import generate_password_hash
@@ -10,14 +10,47 @@ from . import agent, pdfgen
 from .categories import CAMPAIGN_CATEGORIES, CATEGORIES, VOLUNTEER_ROLES
 from .db import ROLES, get_db, now, setting
 from .security import ACTIONS, broken_at, is_staff, is_verified_ngo, log, need
-from .social import CAMPAIGN_SQL, pct, roles_for
-from .views import (PAKISTAN, USERNAME, FormError, bp, can_get_pdf, get_report, move, number, save_photo,
-                    text, unique_code)
+from .social import CAMPAIGN_SQL, check_resources, pct, roles_for
+from .views import (PAKISTAN, USERNAME, FormError, back_to, bp, can_get_pdf, get_report, move, number,
+                    save_photo, text, unique_code)
 
 BUDGET_LINES = 6
 TIMELINE_LINES = 4
+SUPPLY_LINES = 8
 MAX_PHOTOS = 4
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+# Volunteers may not run these as a campaign without a professional (safety-sensitive).
+PROFESSIONAL_CATEGORIES = ("water_leak", "waterlogging", "drainage", "contamination", "sanitation")
+SAFE_DEFAULT = ("Gloves and masks provided; closed shoes; under 16 only with a guardian; "
+                "no handling of sharp, medical or chemical waste.")
+
+
+def supplies_from_form():
+    out = []
+    for i in range(1, SUPPLY_LINES + 1):
+        item = request.form.get(f"supply_item_{i}", "").strip()[:80]
+        raw = request.form.get(f"supply_qty_{i}", "").strip()
+        if not item and not raw:
+            continue
+        if not item:
+            raise FormError(f"Supply line {i} needs a name.")
+        qty = number(f"supply_qty_{i}", 1, 100_000, f"Quantity for {item}", int, required=True)
+        have = number(f"supply_have_{i}", 0, 100_000, f"Already available for {item}", int) or 0
+        unit = request.form.get(f"supply_unit_{i}", "").strip()[:20]
+        out.append({"item": item, "qty": qty, "unit": unit, "have": min(have, qty)})
+    return out
+
+
+def campaign_risk(funding_target, roles, category, organizer_kind):
+    """Why a campaign needs a reviewer before going public (empty: the organiser may publish)."""
+    out = []
+    if funding_target:
+        out.append("It asks the public for money.")
+    if any(r.get("qualified_only") or VOLUNTEER_ROLES.get(r.get("role"), {}).get("qualified_only") for r in roles):
+        out.append("It includes technical or hazardous volunteer work.")
+    if organizer_kind == "citizen" and category in PROFESSIONAL_CATEGORIES:
+        out.append("This kind of problem needs professionals.")
+    return out
 
 
 # ---------------------------------------------------------------- forms
@@ -93,6 +126,77 @@ def own_campaign(code):
     return c
 
 
+def organiser_home(c):
+    return url_for("main.ngo_portal") if c["organizer_kind"] != "citizen" else url_for("main.impact")
+
+
+# ------------------------------------------------- citizen organisers
+def problem_text(r):
+    return (f"A citizen report of {CATEGORY_LABEL.get(r['category'], r['category'])} at {r['place']}"
+            + (f": {r['description']}" if r["description"] else ".")
+            + (f" {r['reporters']} people reported it." if r["reporters"] > 1 else ""))[:600]
+
+
+@bp.route("/r/<code>/organize", methods=["GET", "POST"])
+@need("citizen")
+def organize(code):
+    """The reporting citizen becomes the community organiser and launches a campaign, with the
+    AI's resource estimate as the starting point. No money: only volunteers and supplies."""
+    from .views import analysis_of, can_organize, fallback_of, pathway_of
+    r = get_report(code)
+    db = get_db()
+    analysis = analysis_of(r)
+    campaign = db.execute("SELECT 1 FROM campaigns WHERE report_id=?", (r["id"],)).fetchone()
+    if not can_organize(r, campaign, pathway_of(r, analysis), fallback_of(r, analysis)):
+        abort(403)
+    est = analysis.get("resources") or {}
+    first = date.today() + timedelta(days=3)
+    saturday = first + timedelta(days=(5 - first.weekday()) % 7)
+    ctx = dict(r=r, est=est, analysis=analysis, roles=VOLUNTEER_ROLES, supply_lines=SUPPLY_LINES,
+               timeline_lines=TIMELINE_LINES, safe_default=SAFE_DEFAULT, default_date=saturday.isoformat())
+    if request.method == "GET":
+        return render_template("organize.html", form={}, **ctx)
+    try:
+        if request.form.get("confirm") != "1":
+            raise FormError("Confirm that you will lead this safely and follow the safety rules.")
+        plan = text("plan", 600, "Describe the action plan (up to 600 characters).", required=True)
+        roles = roles_from_form()
+        if any(x["qualified_only"] for x in roles):
+            raise FormError("Technical or hazardous work needs a professional organisation, not a community campaign.")
+        supplies = supplies_from_form()
+        if not roles and not supplies:
+            raise FormError("Ask for volunteers, supplies, or both.")
+        event = event_from_form()
+        if roles and not event["event_date"]:
+            raise FormError("Volunteers need an event date.")
+        if event["event_date"] and date.fromisoformat(event["event_date"]) < date.today():
+            raise FormError("Choose an event date in the future.")
+        timeline = timeline_from_form()
+    except FormError as err:
+        flash(str(err), "bad")
+        return render_template("organize.html", form=request.form, **ctx), 400
+    photos = [r["photo_pub"]] if r["photo_pub"] and r["photo_public"] else []
+    code_c = unique_code("CMP-", "campaigns")
+    cur = db.execute(
+        """INSERT INTO campaigns(code, report_id, ngo_id, category, headline, caption, problem, plan, budget,
+             funding_target, volunteer_target, timeline, place, lat, lng, event_date, event_start, event_end,
+             eligibility, safety, photos, credit, status, created, organizer_kind, supplies)
+           VALUES(?,?,?,?,?,?,?,?,'[]',0,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', ?, 'citizen', ?)""",
+        (code_c, r["id"], g.user["id"], r["category"], "Drafting...", "", problem_text(r), plan,
+         sum(x["slots"] for x in roles), json.dumps(timeline), r["place"], round(r["lat"], 3), round(r["lng"], 3),
+         event["event_date"], event["event_start"], event["event_end"], event["eligibility"],
+         event["safety"] or SAFE_DEFAULT, json.dumps(photos), r["credit"], now(), json.dumps(supplies)))
+    save_roles(db, cur.lastrowid, roles)
+    move(r, "reviewed", "organizer_joined", f"{g.user['display_name'] or g.user['username']} leads a community campaign",
+         status="accepted", organizer_id=g.user["id"], pathway="citizen", claimed_at=now())
+    log("campaign_created", code_c, f"Community campaign for {r['code']}")
+    db.commit()
+    agent.start("campaign", campaign_id=cur.lastrowid)
+    flash("You are the community organiser. The AI drafted your campaign post: preview it, edit it, then publish.",
+          "good")
+    return redirect(url_for("main.campaign_edit", code=code_c))
+
+
 # ------------------------------------------------------------ NGO portal
 @bp.get("/ngo")
 @need("ngo")
@@ -154,9 +258,14 @@ def my_offer(oid):
 def offer_page(oid):
     o = my_offer(oid)
     r = get_db().execute("SELECT * FROM reports WHERE id=?", (o["report_id"],)).fetchone()
-    return render_template("ngo_offer.html", o=o, r=r, analysis=json.loads(r["analysis"] or "{}"),
-                           explanation=json.loads(o["explanation"]), roles=VOLUNTEER_ROLES,
-                           budget_lines=BUDGET_LINES, timeline_lines=TIMELINE_LINES, form={})
+    return render_template("ngo_offer.html", **offer_ctx(o, r), form={})
+
+
+def offer_ctx(o, r):
+    analysis = json.loads(r["analysis"] or "{}")
+    return dict(o=o, r=r, analysis=analysis, est=analysis.get("resources") or {},
+                explanation=json.loads(o["explanation"]), roles=VOLUNTEER_ROLES, budget_lines=BUDGET_LINES,
+                timeline_lines=TIMELINE_LINES, supply_lines=SUPPLY_LINES)
 
 
 @bp.post("/ngo/offer/<int:oid>/decline")
@@ -197,22 +306,21 @@ def offer_accept(oid):
         if target and not budget:
             raise FormError("Add budget lines to explain the funding target.")
         roles = roles_from_form()
+        supplies = supplies_from_form()
         event = event_from_form()
         if roles and not event["event_date"]:
             raise FormError("Volunteers need an event date.")
         timeline = timeline_from_form()
     except FormError as err:
         flash(str(err), "bad")
-        return render_template("ngo_offer.html", o=o, r=r, analysis=json.loads(r["analysis"] or "{}"),
-                               explanation=json.loads(o["explanation"]), roles=VOLUNTEER_ROLES,
-                               budget_lines=BUDGET_LINES, timeline_lines=TIMELINE_LINES, form=request.form), 400
+        return render_template("ngo_offer.html", **offer_ctx(o, r), form=request.form), 400
     done = db.execute("UPDATE offers SET status='accepted', responded_at=? WHERE id=? AND status='offered'",
                       (now(), o["id"])).rowcount
     if not done:
         abort(409, "This offer has already been answered.")
-    needs_campaign = bool(target or roles)
+    needs_campaign = bool(target or roles or supplies)
     move(r, "matched", "offer_accepted", f"{g.user['org']}: budget Rs {total:,}, target Rs {target:,}, "
-         f"{sum(x['slots'] for x in roles)} volunteers",
+         f"{sum(x['slots'] for x in roles)} volunteers, {len(supplies)} supply item(s) confirmed",
          status="accepted" if needs_campaign else "assigned", ngo_id=g.user["id"], plan=plan,
          estimate=total or None, claimed_at=now(), **({} if needs_campaign else {"started_at": now()}))
     if not needs_campaign:
@@ -226,12 +334,12 @@ def offer_accept(oid):
     cur = db.execute(
         """INSERT INTO campaigns(code, report_id, ngo_id, category, headline, caption, problem, plan, budget,
              funding_target, volunteer_target, timeline, place, lat, lng, event_date, event_start, event_end,
-             eligibility, safety, photos, credit, status, created)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', ?)""",
+             eligibility, safety, photos, credit, status, created, supplies)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', ?, ?)""",
         (code, r["id"], g.user["id"], r["category"], "Drafting...", "", problem[:600], plan, json.dumps(budget),
          target, sum(x["slots"] for x in roles), json.dumps(timeline), r["place"], round(r["lat"], 3),
          round(r["lng"], 3), event["event_date"], event["event_start"], event["event_end"], event["eligibility"],
-         event["safety"], json.dumps(photos), r["credit"], now()))
+         event["safety"], json.dumps(photos), r["credit"], now(), json.dumps(supplies)))
     save_roles(db, cur.lastrowid, roles)
     log("campaign_created", code, f"for {r['code']}")
     db.commit()
@@ -310,20 +418,26 @@ def campaign_new():
 
 
 @bp.route("/ngo/campaign/<code>/edit", methods=["GET", "POST"])
-@need("ngo")
+@need("ngo", "citizen")
 def campaign_edit(code):
     c = own_campaign(code)
     if c["ngo_id"] != g.user["id"]:
         abort(403)
     db = get_db()
-    ctx = dict(roles_templates=VOLUNTEER_ROLES, budget_lines=BUDGET_LINES, timeline_lines=TIMELINE_LINES)
+    citizen = c["organizer_kind"] == "citizen"
+    ctx = dict(roles_templates=VOLUNTEER_ROLES, budget_lines=BUDGET_LINES, timeline_lines=TIMELINE_LINES,
+               supply_lines=SUPPLY_LINES, citizen=citizen, home=organiser_home(c))
 
     def render(form=None, status=200):
         fresh = own_campaign(code)
         steps = agent.steps_for(db, campaign_id=fresh["id"])
+        current = roles_for(fresh["id"])
+        risk = campaign_risk(fresh["funding_target"], [dict(r["row"]) for r in current], fresh["category"],
+                             fresh["organizer_kind"])
         return render_template("campaign_edit.html", c=fresh, budget=json.loads(fresh["budget"]),
                                timeline=json.loads(fresh["timeline"]), photos=json.loads(fresh["photos"]),
-                               current_roles={r["row"]["role"]: r for r in roles_for(fresh["id"])},
+                               supplies=json.loads(fresh["supplies"] or "[]"),
+                               current_roles={r["row"]["role"]: r for r in current}, risk=risk,
                                draft=json.loads(fresh["ai_draft"] or "{}"), steps=steps,
                                running=any(s["status"] in ("pending", "running") for _, ss in steps for s in ss),
                                form=form or {}, **ctx), status
@@ -341,12 +455,18 @@ def campaign_edit(code):
         headline = text("headline", 80, "Write a headline of up to 80 characters.", required=True)
         caption = text("caption", 600, "Write a caption of up to 600 characters.", required=True)
         plan = text("plan", 600, "Describe the plan (up to 600 characters).", required=True)
-        budget = budget_from_form()
-        total = sum(b["amount"] for b in budget)
-        target = number("funding_target", 0, 100_000_000, "Funding target", int) or 0
-        if target > total:
-            raise FormError("The funding target cannot be more than the budget total.")
+        if citizen:                       # money only goes through verified organisations
+            budget, target = [], 0
+        else:
+            budget = budget_from_form()
+            total = sum(b["amount"] for b in budget)
+            target = number("funding_target", 0, 100_000_000, "Funding target", int) or 0
+            if target > total:
+                raise FormError("The funding target cannot be more than the budget total.")
         roles = roles_from_form()
+        if citizen and any(x["qualified_only"] for x in roles):
+            raise FormError("Technical or hazardous work needs a professional organisation, not a community campaign.")
+        supplies = supplies_from_form()
         event = event_from_form()
         if roles and not event["event_date"]:
             raise FormError("Volunteers need an event date.")
@@ -358,29 +478,49 @@ def campaign_edit(code):
             if len(photos) >= MAX_PHOTOS:
                 break
             photos.append(save_photo(f.read(), c["lat"], c["lng"])["pub_name"])
-        if action == "submit":
+        risk = campaign_risk(target, roles, c["category"], c["organizer_kind"])
+        if action in ("submit", "publish"):
             if not photos:
-                raise FormError("Add at least one photo before submitting.")
-            if not target and not roles:
-                raise FormError("A campaign needs a funding target, volunteers, or both.")
+                raise FormError("Add at least one photo before publishing.")
+            if not target and not roles and not supplies:
+                raise FormError("A campaign needs a funding target, volunteers, supplies, or a mix.")
+            if action == "publish" and risk:
+                raise FormError("This campaign needs a reviewer first: " + " ".join(risk))
     except FormError as err:
         flash(str(err), "bad")
         return render(request.form, 400)
     db.execute("UPDATE campaigns SET headline=?, caption=?, plan=?, budget=?, funding_target=?, volunteer_target=?, "
-               "timeline=?, event_date=?, event_start=?, event_end=?, eligibility=?, safety=?, photos=? WHERE id=?",
+               "timeline=?, event_date=?, event_start=?, event_end=?, eligibility=?, safety=?, photos=?, supplies=? "
+               "WHERE id=?",
                (headline, caption, plan, json.dumps(budget), target, sum(x["slots"] for x in roles),
                 json.dumps(timeline), event["event_date"], event["event_start"], event["event_end"],
-                event["eligibility"], event["safety"], json.dumps(photos), c["id"]))
+                event["eligibility"], event["safety"], json.dumps(photos), json.dumps(supplies), c["id"]))
     save_roles(db, c["id"], roles)
     if action == "submit":
         db.execute("UPDATE campaigns SET status='submitted', submitted_at=?, review_note=NULL WHERE id=? "
                    "AND status='draft'", (now(), c["id"]))
         log("campaign_submitted", c["code"], headline)
         flash("Approved by you and submitted. A reviewer or admin checks it before it can be published.", "good")
+    elif action == "publish":
+        # Routine and low-risk (no money, no hazardous work): the organiser publishes it directly.
+        publish(db, c, "Published by the organiser: no money and no hazardous work, so no central approval needed")
+        db.commit()
+        flash("Published to the public feed. Volunteers and supplies update as people respond.", "good")
+        return redirect(url_for("main.campaign", code=c["code"]))
     else:
         flash("Draft saved.", "good")
     db.commit()
     return redirect(url_for("main.campaign_edit", code=c["code"]))
+
+
+def publish(db, c, note, from_status="draft"):
+    fresh = db.execute("SELECT * FROM campaigns WHERE id=?", (c["id"],)).fetchone()
+    if not db.execute("UPDATE campaigns SET status='live', published_at=? WHERE id=? AND status=?",
+                      (now(), c["id"], from_status)).rowcount:
+        abort(409, "This campaign cannot be published from its current status.")
+    if fresh["report_id"]:
+        db.execute("UPDATE reports SET status='funding' WHERE id=? AND status='accepted'", (fresh["report_id"],))
+    log("campaign_published", fresh["code"], f"{fresh['headline']}. {note}")
 
 
 @bp.get("/api/c/<code>/agent")
@@ -393,25 +533,22 @@ def api_campaign_agent(code):
 
 
 @bp.post("/ngo/campaign/<code>/publish")
-@need("ngo")
+@need("ngo", "citizen")
 def campaign_publish(code):
     c = own_campaign(code)
     if c["ngo_id"] != g.user["id"]:
         abort(403)
     db = get_db()
-    if not db.execute("UPDATE campaigns SET status='live', published_at=? WHERE id=? AND status='approved'",
-                      (now(), c["id"])).rowcount:
+    if c["status"] != "approved":
         abort(409, "Only approved campaigns can be published.")
-    if c["report_id"]:
-        db.execute("UPDATE reports SET status='funding' WHERE id=? AND status='accepted'", (c["report_id"],))
-    log("campaign_published", c["code"], c["headline"])
+    publish(db, c, f"Approved by {c['approved_by']}", from_status="approved")
     db.commit()
     flash("Published to the public feed. Funding and volunteer progress update as people respond.", "good")
     return redirect(url_for("main.campaign", code=c["code"]))
 
 
 @bp.post("/ngo/campaign/<code>/close")
-@need("ngo")
+@need("ngo", "citizen")
 def campaign_close(code):
     c = own_campaign(code)
     if c["ngo_id"] != g.user["id"]:
@@ -419,14 +556,14 @@ def campaign_close(code):
     db = get_db()
     if db.execute("UPDATE campaigns SET status='closed', closed_at=? WHERE id=? AND status='live'",
                   (now(), c["id"])).rowcount:
-        log("campaign_closed", c["code"], "Closed by the NGO")
+        log("campaign_closed", c["code"], "Closed by the organiser")
         db.commit()
         flash("Campaign closed. Donations and registrations are no longer accepted.", "good")
-    return redirect(url_for("main.ngo_portal"))
+    return redirect(organiser_home(c))
 
 
 @bp.post("/ngo/campaign/<code>/update")
-@need("ngo")
+@need("ngo", "citizen")
 def campaign_update(code):
     c = own_campaign(code)
     if c["ngo_id"] != g.user["id"]:
@@ -472,7 +609,7 @@ def post_update(campaign=None, report=None):
 
 
 @bp.post("/ngo/signup/<int:sid>")
-@need("ngo")
+@need("ngo", "citizen")
 def signup_decision(sid):
     db = get_db()
     s = db.execute("SELECT s.*, c.ngo_id, c.code, c.event_start, c.event_end FROM volunteer_signups s "
@@ -490,7 +627,7 @@ def signup_decision(sid):
             hours = number("hours", 0, 24, "Hours", float)
         except FormError as err:
             flash(str(err), "bad")
-            return redirect(url_for("main.ngo_portal") + "#volunteers")
+            return redirect(back_to(url_for("main.ngo_portal") + "#volunteers"))
         if hours is None and s["event_start"] and s["event_end"]:
             h1, m1 = map(int, s["event_start"].split(":"))
             h2, m2 = map(int, s["event_end"].split(":"))
@@ -499,7 +636,8 @@ def signup_decision(sid):
     db.execute("UPDATE volunteer_signups SET status=?, hours=?, decided_at=? WHERE id=?", (status, hours, now(), sid))
     log("volunteer_decision", s["code"], f"registration {sid}: {status}")
     db.commit()
-    return redirect(url_for("main.ngo_portal") + "#volunteers")
+    check_resources(s["campaign_id"])
+    return redirect(back_to(url_for("main.ngo_portal") + "#volunteers"))
 
 
 # -------------------------------------------------- staff campaign review

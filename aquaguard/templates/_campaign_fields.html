@@ -1,8 +1,10 @@
 {# Shared fields for accepting an offer, creating and editing a campaign. #}
-{% macro plan_fields(form, budget, timeline, role_slots, ev, budget_lines, timeline_lines, roles) -%}
+{% macro plan_fields(form, budget, timeline, role_slots, ev, budget_lines, timeline_lines, roles, show_budget=True, est=None) -%}
+{% if show_budget %}
 <fieldset>
   <legend>Budget (preliminary, from your inspection)</legend>
-  <p class="hint">List what the money pays for. The AI never estimates costs; these numbers come only from you.</p>
+  {% if est and est.needs_money %}<p class="hint"><span class="ai-label">AI</span> Rule-based rough range for planning: Rs {{ est.funding.low|rs }} to Rs {{ est.funding.high|rs }} ({% for l in est.funding.lines %}{{ l.item }} about Rs {{ l.amount|rs }}{{ ', ' if not loop.last }}{% endfor %}). Confirm real costs after inspection.</p>
+  {% else %}<p class="hint">List what the money pays for. Leave it empty if no money is needed.</p>{% endif %}
   <div class="budget-grid">
     {% for i in range(1, budget_lines + 1) %}
       {% set b = budget[i - 1] if budget|length >= i else {} %}
@@ -11,7 +13,9 @@
     {% endfor %}
   </div>
   <label>Funding target from the public (Rs, 0 for none)<input name="funding_target" inputmode="numeric" value="{{ form.get('funding_target', ev.funding_target if ev.funding_target is defined else '') }}" dir="ltr"></label>
+  <p class="hint">A funding target means a reviewer checks the campaign before it goes public.</p>
 </fieldset>
+{% endif %}
 
 <fieldset>
   <legend>Volunteers (0 for none)</legend>
@@ -40,5 +44,24 @@
       <input name="when_{{ i }}" maxlength="40" placeholder="When" value="{{ form.get('when_' ~ i, s.when or '') }}" aria-label="When {{ i }}">
     </div>
   {% endfor %}
+</fieldset>
+{%- endmacro %}
+
+
+{# Supplies and equipment, with what is already available (the gap is worked out from these). #}
+{% macro supply_fields(form, supplies, supply_lines) -%}
+<fieldset>
+  <legend>Equipment and materials</legend>
+  <p class="hint">What you need, and how much you already have. People can pledge the rest from the campaign page.</p>
+  <div class="supply-grid">
+    <span class="field-label">Item</span><span class="field-label">Needed</span><span class="field-label">Unit</span><span class="field-label">Already have</span>
+    {% for i in range(1, supply_lines + 1) %}
+      {% set s = supplies[i - 1] if supplies|length >= i else {} %}
+      <input name="supply_item_{{ i }}" maxlength="80" placeholder="Item {{ i }}" value="{{ form.get('supply_item_' ~ i, s.item or '') }}" aria-label="Supply item {{ i }}">
+      <input name="supply_qty_{{ i }}" inputmode="numeric" placeholder="0" value="{{ form.get('supply_qty_' ~ i, s.qty or '') }}" aria-label="Quantity {{ i }}" dir="ltr">
+      <input name="supply_unit_{{ i }}" maxlength="20" placeholder="pieces" value="{{ form.get('supply_unit_' ~ i, s.unit or '') }}" aria-label="Unit {{ i }}">
+      <input name="supply_have_{{ i }}" inputmode="numeric" placeholder="0" value="{{ form.get('supply_have_' ~ i, s.have or '') }}" aria-label="Already available {{ i }}" dir="ltr">
+    {% endfor %}
+  </div>
 </fieldset>
 {%- endmacro %}

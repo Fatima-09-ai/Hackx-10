@@ -23,7 +23,9 @@ CATEGORY_NAMES = {
 }
 LEVELS = {"high": "High", "medium": "Medium", "low": "Low",
           "unflagged": "No flag (lab test still needed)", "unknown": "Not enough data"}
-ROUTES = {"ngo": "NGO (AI matching)", "gov": "Government authority", "open": "Open to all verified NGOs"}
+ROUTES = {"ngo": "NGO (AI matching)", "gov": "Government authority", "open": "Open to all verified NGOs",
+          "citizen": "Citizen-led (community organiser)"}
+PATHWAYS = {"citizen": "Citizen-led", "ngo": "NGO-led", "government": "Government-led"}
 REPLACE = {"–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"',
            "•": "-", "…": "...", " ": " ", "≥": ">=", "≤": "<="}
 
@@ -144,10 +146,12 @@ def build(report, analysis, ranking, photo_path, out_dir, version, extra=None):
     pdf.set_fill_color(*TINT)
     box_y = pdf.get_y()
     pdf.set_font("Helvetica", "B", 9)
+    info = analysis.get("pathway") or {}
+    confirmed = report["pathway"] if "pathway" in report.keys() else None
     rows = [("Case ID", report["code"]),
             ("Severity (rules)", LEVELS.get(report["level"], report["level"])),
-            ("AI-suggested route", ROUTES.get(analysis.get("route", {}).get("route"), "-")),
-            ("Confirmed route", ROUTES.get(report["route"], "Waiting for human review")),
+            ("AI classification", PATHWAYS.get(info.get("pathway"), ROUTES.get(analysis.get("route", {}).get("route"), "-"))),
+            ("Confirmed pathway", PATHWAYS.get(confirmed) or ROUTES.get(report["route"], "Waiting for review")),
             ("Reporters", str(report["reporters"])),
             ("Location (exact)", f"{report['lat']:.5f}, {report['lng']:.5f}")]
     width = 194 - left
@@ -162,7 +166,9 @@ def build(report, analysis, ranking, photo_path, out_dir, version, extra=None):
         pdf.multi_cell(width, 5.5, clean(value), new_x="LMARGIN", new_y="NEXT", fill=True)
     pdf.set_y(max(pdf.get_y(), box_y + img_h) + 4)
     if photo_path:
-        pdf.para("Photo: face-blurred copy, with location data removed.", size=7.5, colour=MUTED)
+        pdf.para("Original photograph as submitted, with faces blurred and location data removed.", size=7.5,
+                 colour=MUTED)
+    pdf.facts([("Place", report["place"]), ("Coordinates", f"{report['lat']:.5f}, {report['lng']:.5f}")])
 
     pdf.h2("Problem description (from the citizen)")
     pdf.para(report["description"] or "No description given.")
@@ -183,6 +189,16 @@ def build(report, analysis, ranking, photo_path, out_dir, version, extra=None):
         pdf.bullets(analysis["observations"])
     if analysis.get("severity_reason"):
         pdf.para(f"AI severity estimate: {analysis.get('severity')} - {analysis['severity_reason']}", size=9)
+
+    if info:
+        pdf.h2("AI classification (rule-based, a person can change it)")
+        pdf.facts([("Recommended", PATHWAYS.get(info.get("pathway"), "-")),
+                   ("Classifier", info.get("engine", "")),
+                   ("Volunteers could help", "Yes" if info.get("citizen_safe") else "No: needs professionals")])
+        pdf.bullets(info.get("reasons", []))
+        review = analysis.get("review") or {}
+        pdf.para("Routine and low-risk: no central approval needed." if review.get("auto") else
+                 "Human review: " + " ".join(review.get("reasons", [])), size=9)
 
     pdf.h2("Severity (published rules)")
     pdf.bullets(analysis.get("reasons_text", []))
@@ -207,17 +223,34 @@ def build(report, analysis, ranking, photo_path, out_dir, version, extra=None):
     else:
         pdf.para("NGO matching runs after a human reviewer approves the case.")
 
-    pdf.h2("Preliminary resource requirements")
-    pdf.bullets(RESOURCES.get(report["category"], []))
-    pdf.para("Costs are not estimated by AI; the responsible organisation estimates them after inspection.",
-             size=8.5, colour=MUTED)
+    pdf.h2("Resource requirements")
+    est = analysis.get("resources") or {}
+    if est:
+        pdf.facts([("Volunteers", str(est.get("volunteers") or "None")),
+                   ("Funding", (f"Rough range Rs {est['funding']['low']:,} to Rs {est['funding']['high']:,}"
+                                if est.get("needs_money") else "No money needed")),
+                   ("Professionals", ", ".join(est.get("experts") or []) or None)])
+        if est.get("supplies"):
+            pdf.para("Equipment and materials", style="B")
+            pdf.bullets([f"{x['qty']} {x.get('unit') or ''} - {x['item']}".replace("  ", " ") for x in est["supplies"]])
+        if est.get("plan"):
+            pdf.para("Suggested action plan", style="B")
+            pdf.bullets(est["plan"])
+        pdf.para(f"{est.get('engine', 'Rule-based estimate')}: {est.get('funding_note', '')} "
+                 "The organiser or NGO confirms every number before publishing.", size=8.5, colour=MUTED)
+    else:
+        pdf.bullets(RESOURCES.get(report["category"], []))
+
+    if analysis.get("stakeholders"):
+        pdf.h2("Recommended stakeholders")
+        pdf.bullets([f"{x['who']} - {x['role']}" for x in analysis["stakeholders"]])
 
     pdf.h2("Uncertainties and review requirements")
     items = list(analysis.get("missing_information", []))
     items += analysis.get("review", {}).get("reasons", [])
     if report["kind"] == "quality" or report["category"] in ("hand_pump", "contamination"):
         items.append("pH, TDS and turbidity cannot show that water is fit to drink; a laboratory test is needed.")
-    items.append("Every AI suggestion must be checked by a human reviewer before action or publication.")
+    items.append("AI output is a suggestion: the people responsible at each step check it and can change it.")
     pdf.bullets(dict.fromkeys(items))
     clues = json.loads(report["clues"] or "[]")
     if clues:

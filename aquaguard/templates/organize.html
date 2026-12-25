@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, cat_chip, level_badge with context %}
+{% from "_campaign_fields.html" import plan_fields, supply_fields with context %}
+{% block title %}{{ t('organize.cta') }} · {{ t('app.name') }}{% endblock %}
+{% block page_class %}page-mid{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('main.detail', code=r.code) }}">{{ icon('back') }}<span dir="ltr">{{ r.code }}</span></a>
+<header class="page-head">
+  <div>
+    {{ cat_chip(r.category) }}
+    <h1>{{ t('organize.cta') }}</h1>
+    <p class="muted">{{ r.place }} · {{ level_badge(r) }}</p>
+  </div>
+</header>
+
+<section class="panel ai-box">
+  <div class="panel-head"><h2>{{ t('pathway.resources') }}</h2><span class="ai-label">{{ icon('cpu') }}{{ est.engine or 'Rule-based estimate' }}</span></div>
+  <p>{{ t('organize.lead') }}</p>
+  <p class="hint">{{ t('pathway.estimate_note') }}</p>
+  {% if analysis.pathway %}<ul class="bullets">{% for x in analysis.pathway.reasons[:2] %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<form method="post" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="panel form">
+    <label>Action plan<textarea name="plan" rows="5" maxlength="600" required>{{ form.get('plan', (est.plan or [])|join(' ')) }}</textarea></label>
+  </section>
+  {% set role_slots = est.roles or {} %}
+  {% set roles_shown = {} %}
+  {% for k, v in roles.items() if not v.qualified_only %}{% set _ = roles_shown.update({k: v}) %}{% endfor %}
+  {{ supply_fields(form, est.supplies or [], supply_lines) }}
+  {{ plan_fields(form, [], [], role_slots, {'event_date': default_date, 'event_start': '09:00', 'event_end': '12:00', 'eligibility': 'Anyone 16 or older; younger volunteers with a parent or guardian.', 'safety': safe_default}, 0, timeline_lines, roles_shown, show_budget=False) }}
+  <p class="hint">{{ t('campaign.donate_verified') }}</p>
+  <label class="check"><input type="checkbox" name="confirm" value="1" required {% if form.get('confirm') %}checked{% endif %}> I will lead this campaign, follow the safety rules above, and keep volunteers away from sharp, medical, chemical or electrical hazards.</label>
+  <button class="btn btn-primary btn-block">{{ icon('cpu') }}<span>Draft my campaign post</span></button>
+</form>
+{% endblock %}

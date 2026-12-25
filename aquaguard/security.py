@@ -53,10 +53,16 @@ ACTIONS = {
     "update_posted": "NGO update posted",
     "signup": "Citizen account created",
     "comment_hidden": "Comment hidden",
+    # Added with decentralised resolution
+    "authority_submitted": "Submitted to the authority",
+    "organizer_joined": "Citizen became the community organiser",
+    "supply_pledge": "Supplies pledged",
+    "resources_gathered": "All resources gathered",
 }
 PUBLIC_ACTIONS = ("submitted", "approved", "merge_target", "claimed", "fixed",
                   "confirmed", "sent_back", "reopened", "analyzed", "offer_accepted",
-                  "authority_assigned", "work_started", "campaign_published")
+                  "authority_assigned", "work_started", "campaign_published",
+                  "authority_submitted", "organizer_joined", "resources_gathered")
 
 
 # ------------------------------------------------------------ rate limits

@@ -352,6 +352,114 @@ def suggest_route(r, location):
     return route, authority, reasons
 
 
+# ------------------------------------------------------------- pathways
+PATHWAYS = ("citizen", "ngo", "government")
+PATHWAY_ENGINE = "AquaGuard rule-based classifier"
+# Things volunteers must never handle: these cases go to professionals or the authority.
+UNSAFE_FOR_CITIZENS = re.compile(
+    r"\b(?:medical waste|hospital waste|syringes?|needles?|chemicals?|acid|toxic|asbestos|industrial|"
+    r"electric\w*|live wires?|wires?|sewage|sewers?|manholes?|gutters?|deep water|drown\w*|dead animals?|"
+    r"carcass\w*|fire|burning|smoke|snakes?|collapsed?|سیوریج|گٹر|کیمیکل|بجلی)\b", re.I)
+AWARENESS = re.compile(r"\b(?:awareness|aagahi|educate|آگاہی)\b", re.I)
+MUNICIPAL_GARBAGE = re.compile(r"\b(?:dump(?:ed|ing|s)?|every day|daily|municipal|trucks?|landfill|"
+                               r"collection point|heaps?|mountain of)\b", re.I)
+WATER_HEALTH = ("contamination",)
+
+
+def classify_pathway(r, location, analysis):
+    """Recommend who should resolve the case: citizen-, NGO- or government-led.
+
+    Returns {"pathway", "reasons", "citizen_safe", "unsafe", "confidence", "uncertain", "engine"}.
+    Rule-based and explained; a person can change it."""
+    cat = r["category"]
+    text = f"{r['description'] or ''} {r['place'] or ''}"
+    size = r["spread"] or 2
+    route, _authority, route_reasons = suggest_route(r, location)
+    unsafe = sorted({m.group(0).lower() for m in UNSAFE_FOR_CITIZENS.finditer(text)})
+    awareness = bool(AWARENESS.search(text))
+    citizen_safe = (cat in ("cleanup", "plantation", "garbage") or awareness) and not unsafe \
+        and cat not in WATER_HEALTH
+    reasons = []
+    if cat in ("cleanup", "plantation") and citizen_safe:
+        pathway = "citizen"
+        reasons.append("A cleanup or tree planting is a low-risk community activity that volunteers can run "
+                       "themselves with basic supplies.")
+    elif cat == "garbage" and citizen_safe and not re.search(r"bins?|dustbins?", text, re.I) \
+            and size < 3 and not MUNICIPAL_GARBAGE.search(text):
+        pathway = "citizen"
+        reasons.append("Scattered litter in a small area can be cleared safely by volunteers, "
+                       "with the municipal waste service collecting the bags.")
+    elif awareness and citizen_safe:
+        pathway = "citizen"
+        reasons.append("An awareness campaign is a low-risk community activity.")
+    elif route == "ngo":
+        pathway = "ngo"
+        reasons.append("This needs specialised skills, equipment or funding, so a verified NGO should lead it.")
+    else:
+        pathway = "government"
+        reasons.append("This involves public infrastructure or a municipal service, so the responsible "
+                       "authority must fix it; it should not become a citizen fundraiser.")
+    if unsafe:
+        reasons.append(f"Not suitable for volunteers: the report mentions {', '.join(unsafe)}. "
+                       "Professional or government intervention is recommended.")
+    if cat in WATER_HEALTH:
+        reasons.append("Drinking water quality needs a laboratory test and professional treatment.")
+    if pathway != "citizen" and citizen_safe:
+        reasons.append("If no organisation takes it on, volunteers could still help safely.")
+    reasons += [x for x in route_reasons if x.startswith("Location")]
+    confidence = float(analysis.get("confidence") or 0)
+    from .categories import group_of
+    # Uncertain when the AI points to a different kind of problem (garbage and cleanup are the
+    # same kind), or when nothing in the description supports the citizen's choice.
+    same_kind = not analysis.get("category") or group_of(analysis["category"]) == group_of(cat)
+    supported = text_scores(text).get(cat, 0) > 0 or (analysis.get("category") == cat and confidence >= 0.5)
+    uncertain = not same_kind or not supported
+    return {"pathway": pathway, "reasons": reasons, "citizen_safe": citizen_safe, "unsafe": unsafe,
+            "awareness": awareness, "confidence": round(confidence, 2), "uncertain": uncertain,
+            "engine": PATHWAY_ENGINE}
+
+
+def review_gate(r, analysis, pathway_info):
+    """Does this report need a person before it moves on? Routine, low-risk reports do not.
+
+    Human review stays for suspicious reports (possible duplicates, a reused photo, a photo taken
+    far away), uncertain AI results, safety-sensitive problems and photos that may show faces.
+    Returns (required, [(kind, reason)]). Financial campaigns are checked later, at publishing."""
+    out = []
+    for d in analysis.get("duplicates", []):
+        out.append(("suspicious", f"Possible duplicate of {d['code']} ({d['why']})."))
+    clues = json.loads(r["clues"] or "[]")
+    for c in clues:
+        if "km from the reported place" in c:
+            try:
+                km = float(re.search(r"([\d.]+) km", c).group(1))
+            except (AttributeError, ValueError):
+                km = 99
+            if km > 1:
+                out.append(("suspicious", c))
+        if c.startswith("Looks like the same photo"):
+            out.append(("suspicious", c))
+    if pathway_info["uncertain"]:
+        if analysis.get("category") and analysis["category"] != r["category"]:
+            out.append(("uncertain", f"The AI suggests '{analysis['category'].replace('_', ' ')}' "
+                                     f"but the citizen chose '{r['category'].replace('_', ' ')}'."))
+        else:
+            out.append(("uncertain", "Nothing in the description supports the chosen category."))
+    if len((r["description"] or "").strip()) < 20:
+        out.append(("uncertain", "The description is too short to act on without a person checking it."))
+    if pathway_info["unsafe"]:
+        out.append(("safety", "Safety-sensitive: " + ", ".join(pathway_info["unsafe"]) + "."))
+    if r["category"] in WATER_HEALTH or r["kind"] == "quality":
+        out.append(("safety", "Drinking water quality affects health."))
+    if "health" in analysis.get("hazards", []):
+        out.append(("safety", "The report mentions illness."))
+    if r["photo"] and r["faces"] is None:
+        out.append(("privacy", "Face blurring was not available: a person must check the photo."))
+    elif r["faces"]:
+        out.append(("privacy", f"{r['faces']} face(s) were blurred: check the public copy."))
+    return bool(out), out
+
+
 # ------------------------------------------------------- campaign drafts
 HEADLINES = {
     "hand_pump": "One village. One pump. A better tomorrow.",
@@ -373,7 +481,7 @@ CAMPAIGN_SCHEMA = {
     "additionalProperties": False,
 }
 
-CAMPAIGN_SYSTEM = """You write short social media campaign posts for verified NGOs on AquaGuard Pakistan.
+CAMPAIGN_SYSTEM = """You write short social media campaign posts for verified NGOs and citizen community organisers on AquaGuard Pakistan.
 Use ONLY the facts given. Do not invent beneficiaries, numbers, costs, quotes, stories, dates or evidence.
 Every number you write must appear in the facts. Do not say water is safe.
 headline: catchy, factual, at most 60 characters. caption: warm, clear and factual, at most 260 characters, no hashtags, no emoji."""
@@ -383,8 +491,18 @@ def _numbers(text):
     return {n.replace(",", "") for n in re.findall(r"\d[\d,]*", text or "")}
 
 
+NO_MONEY = "We don't need money. We need you."
+CITIZEN_HEADLINES = {
+    "garbage": "Our street, our pride. Let's clean it together.",
+    "cleanup": "Don't just wish for change. Be the change.",
+    "plantation": "Plant today. Shade tomorrow.",
+}
+
+
 def local_campaign_text(facts):
-    headline = HEADLINES.get(facts["category"], "Together we can fix this.")
+    citizen = facts.get("organizer_kind") == "citizen"
+    headline = (CITIZEN_HEADLINES.get(facts["category"]) if citizen else None) or \
+        HEADLINES.get(facts["category"], "Together we can fix this.")
     parts = []
     if facts.get("problem"):
         parts.append(facts["problem"].rstrip(".") + ".")
@@ -395,8 +513,14 @@ def local_campaign_text(facts):
         asks.append(f"raise Rs {facts['funding_target']:,}")
     if facts.get("volunteer_target"):
         asks.append(f"find {facts['volunteer_target']} volunteers")
+    supplies = [s for s in facts.get("supplies") or [] if s.get("qty")]
+    if supplies:
+        listed = ", ".join(f"{s['qty']} {s['item'].lower()}" for s in supplies[:3])
+        asks.append(f"collect {listed}")
     if asks:
-        parts.append("Help us " + " and ".join(asks) + ".")
+        parts.append("Help us " + (", ".join(asks[:-1]) + " and " + asks[-1] if len(asks) > 1 else asks[0]) + ".")
+    if not facts.get("funding_target"):
+        parts.append(NO_MONEY)
     return headline, " ".join(parts)[:600]
 
 
@@ -413,6 +537,8 @@ def draft_campaign_text(facts, ai_engine=LOCAL):
         allowed = _numbers(json.dumps(facts))
         if not h or not c or not (_numbers(h + " " + c) <= allowed):
             return headline, caption, LOCAL, "Claude's draft added details that are not in the facts, so the factual template was used."
+        if not facts.get("funding_target") and NO_MONEY not in c:
+            c = f"{c} {NO_MONEY}"
         return h, c, CLAUDE, None
     except AIUnavailable as exc:
         return headline, caption, LOCAL, f"Claude was not available ({exc}); the factual template was used."

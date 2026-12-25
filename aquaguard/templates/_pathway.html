@@ -1,0 +1,78 @@
+{# Resolution pathway: progress stages, the AI recommendation and the resource gap. #}
+{% from "_macros.html" import icon with context %}
+
+{% macro progress(stages, pathway) -%}
+<div class="pathway-progress">
+  <p class="eyebrow">{{ t('case.progress_pathway', pathway=t('pathway.' + pathway)) }}</p>
+  <ol class="lifecycle" aria-label="{{ t('case.progress') }}">
+    {% for s in stages %}
+      <li class="{% if s.done %}done{% elif s.current %}current{% endif %}" title="{{ s.at|day(true) if s.at else t('stage.waiting') }}">{{ t('stage.' + s.key) }}{% if s.at %}<small>{{ s.at|day }}</small>{% endif %}</li>
+    {% endfor %}
+  </ol>
+</div>
+{%- endmacro %}
+
+{% macro gap_table(gap) -%}
+<div class="table-wrap">
+  <table class="cases gap">
+    <thead><tr><th>{{ t('supplies.item') }}</th><th class="num">{{ t('gap.need') }}</th><th class="num">{{ t('gap.have') }}</th><th class="num">{{ t('gap.missing') }}</th></tr></thead>
+    <tbody>
+      {% if gap.volunteers.need %}<tr><td>{{ t('pathway.volunteers') }}</td><td class="num">{{ gap.volunteers.need }}</td><td class="num">{{ gap.volunteers.have }}</td><td class="num {{ 'met' if not gap.volunteers.missing }}">{{ gap.volunteers.missing }}</td></tr>{% endif %}
+      {% for s in gap.supplies %}<tr><td dir="auto">{{ s.item }}</td><td class="num">{{ s.need }}</td><td class="num">{{ s.have + s.pledged }}</td><td class="num {{ 'met' if not s.missing }}">{{ s.missing }}</td></tr>{% endfor %}
+      {% if gap.funding.need %}<tr><td>{{ t('pathway.funding') }} (Rs, simulated)</td><td class="num" dir="ltr">{{ gap.funding.need|rs }}</td><td class="num" dir="ltr">{{ gap.funding.have|rs }}</td><td class="num {{ 'met' if not gap.funding.missing }}" dir="ltr">{{ gap.funding.missing|rs }}</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% if gap.complete %}<p class="ok">{{ icon('check') }} {{ t('gap.complete') }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro recommendation(r, analysis, pathway, fallback, priv) -%}
+{% set info = analysis.pathway %}
+{% set est = analysis.resources or {} %}
+<section class="panel ai-box" id="pathway">
+  <div class="panel-head">
+    <h2>{{ t('pathway.title') }}</h2>
+    <span class="ai-label">{{ icon('cpu') }}{{ info.engine }}</span>
+  </div>
+  <p class="pathway-pick pathway-{{ pathway }}">{{ icon('users' if pathway == 'citizen' else 'briefcase' if pathway == 'ngo' else 'gov') }}<strong>{{ t('pathway.' + pathway) }}</strong>
+    {% if info.pathway != pathway %}<span class="muted"> · AI suggested {{ t('pathway.' + info.pathway) }}</span>{% endif %}</p>
+  <p class="hint">{{ t('pathway.ai_note') }}</p>
+  <dl class="facts">
+    <dt>{{ t('pathway.severity') }}</dt><dd><span class="badge level-{{ r.level }}">{{ t('level.' + r.level) }}</span>{% if analysis.severity %} · AI estimate: {{ analysis.severity }}{% endif %}</dd>
+    <dt>{{ t('pathway.solution') }}</dt><dd>{{ analysis.solution or analysis.recommended_action }}</dd>
+  </dl>
+  <h3>{{ t('pathway.why') }}</h3>
+  <ul class="bullets">{% for x in info.reasons %}<li>{{ x }}</li>{% endfor %}</ul>
+  {% if fallback and r.status == 'reviewed' %}<p class="callout">{{ t('pathway.fallback_' + fallback) }}</p>{% endif %}
+
+  {% if est %}
+  <h3>{{ t('pathway.resources') }}</h3>
+  <div class="need-grid">
+    {% if est.volunteers %}<div class="need"><span class="need-n">{{ est.volunteers }}</span><span class="need-l">{{ t('pathway.volunteers') }}</span></div>{% endif %}
+    {% for s in est.supplies[:4] %}<div class="need"><span class="need-n">{{ s.qty }}</span><span class="need-l">{{ s.item }}</span></div>{% endfor %}
+    <div class="need"><span class="need-n">{{ icon('coins') }}</span><span class="need-l">{% if est.needs_money %}{{ t('pathway.funding_range', low=est.funding.low|rs, high=est.funding.high|rs) }}{% else %}{{ t('pathway.no_funding') }}{% endif %}</span></div>
+  </div>
+  {% if est.supplies|length > 4 %}<p class="hint">+ {% for s in est.supplies[4:] %}{{ s.qty }} {{ s.item|lower }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if est.experts %}<p><strong>{{ t('pathway.experts') }}:</strong> {{ est.experts|join(', ') }}</p>{% endif %}
+  <p class="hint">{{ est.funding_note }}</p>
+  <h3>{{ t('pathway.plan') }}</h3>
+  <ol class="plan-list">{% for s in est.plan %}<li>{{ s }}</li>{% endfor %}</ol>
+  <p class="hint">{{ t('pathway.estimate_note') }}</p>
+  {% endif %}
+
+  {% if analysis.stakeholders %}
+  <h3>{{ t('pathway.stakeholders') }}</h3>
+  <ul class="list">{% for s in analysis.stakeholders %}<li><span class="grow"><strong>{{ s.who }}</strong><small>{{ s.role }}</small></span></li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if analysis.review %}
+    {% if analysis.review.required and r.status not in ('new', 'analyzed') %}
+      <p class="ok">{{ icon('shield') }} {{ t('pathway.review_done') }}</p>
+    {% elif analysis.review.required %}
+      <p class="warn">{{ icon('shield') }} {{ t('pathway.review_needed') }}{% if priv %} {{ analysis.review.reasons|join(' ') }}{% endif %}</p>
+    {% elif r.status not in ('new', 'analyzed') and analysis.review.auto %}
+      <p class="ok">{{ icon('check') }} {{ t('pathway.review_auto') }}</p>
+    {% endif %}
+  {% endif %}
+</section>
+{%- endmacro %}

@@ -10,7 +10,7 @@ import math
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, send_from_directory, session, url_for)
@@ -145,17 +145,21 @@ def offered_to_me(r):
 
 
 def responsible(r):
-    """The NGO or authority account that must act on this case now."""
+    """The NGO, authority account or citizen organiser that must act on this case now."""
     u = g.get("user")
     if not u:
         return False
-    return bool((r["ngo_id"] and r["ngo_id"] == u["id"]) or (r["authority_id"] and r["authority_id"] == u["id"]))
+    return bool((r["ngo_id"] and r["ngo_id"] == u["id"]) or (r["authority_id"] and r["authority_id"] == u["id"])
+                or (r["organizer_id"] and r["organizer_id"] == u["id"]))
 
 
 def privileged(r):
     """Staff, the assigned NGO or authority, and an NGO with a live offer see exact
-    locations, private photos and the full AI analysis."""
-    return is_staff() or responsible(r) or bool(offered_to_me(r))
+    locations, private photos and the full AI analysis. A citizen organiser does not:
+    they work from the public, face-blurred copy like everyone else."""
+    u = g.get("user")
+    org = bool(u and ((r["ngo_id"] and r["ngo_id"] == u["id"]) or (r["authority_id"] and r["authority_id"] == u["id"])))
+    return is_staff() or org or bool(offered_to_me(r))
 
 
 def is_reporter(r):
@@ -232,6 +236,109 @@ def move(r, expected, action, detail="", **values):
         abort(409, "This case has already moved on. Reload it to see the current status.")
     log(action, r["code"], detail)
     get_db().commit()
+
+
+# Progress timelines by pathway. Each stage is complete only when its real event happened.
+STAGES = {
+    "citizen": ("reported", "analyzed", "campaign_published", "resources_gathered", "action_started", "resolved"),
+    "ngo": ("reported", "analyzed", "ngo_matched", "ngo_accepted", "action_started", "resolved"),
+    "government": ("reported", "analyzed", "pdf_generated", "authority_submitted", "in_progress", "resolved"),
+}
+AUTHORITY_CHANNELS = ("Pakistan Citizen Portal", "Authority helpline or phone", "Email", "Letter or office visit",
+                      "Other")
+
+
+def analysis_of(r):
+    return json.loads(r["analysis"]) if r["analysis"] else {}
+
+
+def pathway_of(r, analysis=None):
+    """The case's pathway: confirmed by a person or the low-risk rule, else the AI recommendation."""
+    if r["pathway"]:
+        return r["pathway"]
+    info = (analysis if analysis is not None else analysis_of(r)).get("pathway") or {}
+    return info.get("pathway") or {"gov": "government"}.get(r["route"], "ngo")
+
+
+def fallback_of(r, analysis=None):
+    """For an NGO-led case with no eligible NGO: 'citizen' (safe for volunteers) or 'government'."""
+    info = (analysis if analysis is not None else analysis_of(r)).get("pathway") or {}
+    return info.get("fallback")
+
+
+def stages(r, campaign=None):
+    """[{key, done, at}] for the case's pathway, from the audit log and stored facts."""
+    db = get_db()
+    events = {e["action"]: e["at"] for e in db.execute(
+        "SELECT action, MIN(at) AS at FROM audit WHERE code=? GROUP BY action", (r["code"],))}
+    camp = {}
+    if campaign:
+        camp = {e["action"]: e["at"] for e in db.execute(
+            "SELECT action, MIN(at) AS at FROM audit WHERE code=? GROUP BY action", (campaign["code"],))}
+    pdf_at = None
+    if pdf_ready(r):
+        row = db.execute("SELECT MIN(finished) FROM agent_steps WHERE report_id=? AND step='pdf' AND status='done'",
+                         (r["id"],)).fetchone()
+        pdf_at = row[0] or r["created"]
+    started = r["started_at"] if r["status"] in ("assigned", "fixed", "confirmed") or r["reopened"] else None
+    when = {
+        "reported": events.get("submitted") or r["created"],
+        "analyzed": events.get("analyzed"),
+        "campaign_published": camp.get("campaign_published"),
+        "resources_gathered": campaign["resources_met_at"] if campaign else None,
+        "action_started": started,
+        "ngo_matched": events.get("offered") or events.get("claimed"),
+        "ngo_accepted": events.get("offer_accepted") or events.get("claimed"),
+        "pdf_generated": pdf_at,
+        "authority_submitted": events.get("authority_submitted"),
+        "in_progress": started,
+        "resolved": r["confirmed_at"] if r["status"] == "confirmed" else None,
+    }
+    out = [{"key": k, "at": when[k], "done": bool(when[k])} for k in STAGES[pathway_of(r)]]
+    current = next((s for s in out if not s["done"]), None)
+    if current and r["status"] not in ("rejected", "merged"):
+        current["current"] = True
+    return out
+
+
+def resolution_needs_review(r, campaign=None):
+    """Who confirms a fix. A person checks it when money was involved, the report was flagged
+    at intake, drinking water is concerned, or the fix was recorded on an authority's behalf.
+    Otherwise the organiser's or organisation's photo evidence resolves it, and the community
+    can still reopen it at follow-up."""
+    analysis = analysis_of(r)
+    if (analysis.get("review") or {}).get("required", True):
+        return True
+    db = get_db()
+    money = bool(r["estimate"]) or bool(db.execute(
+        "SELECT 1 FROM campaigns WHERE report_id=? AND funding_target > 0", (r["id"],)).fetchone()) or bool(
+        db.execute("SELECT 1 FROM pledges WHERE report_id=?", (r["id"],)).fetchone())
+    water = r["kind"] == "quality" or r["category"] in ("contamination", "hand_pump")
+    for_authority = pathway_of(r, analysis) == "government" and not (
+        g.get("user") and r["authority_id"] and g.user["id"] == r["authority_id"])
+    return money or water or for_authority
+
+
+def can_organize(r, campaign, pathway, fallback):
+    """A citizen can become the community organiser of a safe, citizen-suited case: the
+    reporter, or anyone when nobody signed the report."""
+    u = g.get("user")
+    if not u or u["role"] != "citizen" or r["status"] != "reviewed" or campaign:
+        return False
+    if not (pathway == "citizen" or (pathway == "ngo" and fallback == "citizen")):
+        return False
+    return is_reporter(r) or not r["user_id"]
+
+
+def can_submit_authority(r, pathway, fallback):
+    """Recording a real submission to the authority: the reporter or staff (anyone signed in
+    when nobody signed the report)."""
+    u = g.get("user")
+    if not u or r["status"] != "reviewed" or r["authority_id"]:
+        return False
+    if not (pathway == "government" or (pathway == "ngo" and fallback == "government")):
+        return False
+    return is_reporter(r) or is_staff() or (not r["user_id"] and u["role"] == "citizen")
 
 
 def lifecycle(r, campaign=None):
@@ -448,14 +555,30 @@ def detail(code):
     analysis = json.loads(r["analysis"]) if r["analysis"] else {}
     campaign = db.execute("SELECT * FROM campaigns WHERE report_id=? ORDER BY id DESC LIMIT 1",
                           (r["id"],)).fetchone()
-    steps, step_index = lifecycle(r, campaign)
+    pathway = pathway_of(r, analysis)
+    fallback = fallback_of(r, analysis)
     data = {
         "r": r, "priv": priv, "spot": spot(r), "reasons": show_reasons(r["reasons"]),
         "steps": [t(k) for k in risk.NEXT_STEPS.get(r["level"], [])] if r["kind"] == "quality" else [],
-        "life": steps, "life_index": step_index, "causes": CAUSES, "analysis": analysis,
+        "stages": stages(r, campaign), "pathway": pathway, "fallback": fallback,
+        "causes": CAUSES, "analysis": analysis,
         "campaign": campaign, "categories": CATEGORIES, "AUTHORITIES": AUTHORITIES,
-        "public_states": PUBLIC_STATUSES,
+        "public_states": PUBLIC_STATUSES, "channels": AUTHORITY_CHANNELS, "today": date.today().isoformat(),
+        "reporter": is_reporter(r),
     }
+    if campaign:
+        from .social import campaign_gap
+        data["gap"] = campaign_gap(db.execute(
+            "SELECT c.*, (SELECT COALESCE(SUM(amount),0) FROM donations d WHERE d.campaign_id=c.id) AS raised, "
+            "(SELECT COUNT(*) FROM volunteer_signups s WHERE s.campaign_id=c.id AND s.status IN "
+            "('applied','approved','attended')) AS volunteers FROM campaigns c WHERE c.id=?",
+            (campaign["id"],)).fetchone())
+    data["organizer_name"] = None
+    if r["organizer_id"]:
+        o = db.execute("SELECT display_name, username FROM users WHERE id=?", (r["organizer_id"],)).fetchone()
+        data["organizer_name"] = o["display_name"] or o["username"]
+    # The recommendation is public once the case is public; the reporter and staff see it at once.
+    data["show_ai"] = bool(analysis.get("pathway")) and (priv or is_reporter(r) or r["status"] in PUBLIC_STATUSES)
     retest = json.loads(r["retest"]) if r["retest"] else None
     if retest:
         retest["reasons_text"] = [t(k, **p) for k, p in retest["reasons"]]
@@ -490,7 +613,7 @@ def detail(code):
                                 "WHERE o.report_id=? ORDER BY o.id", (r["id"],)).fetchall() if priv else []
     data["my_offer"] = offered_to_me(r)
     data["updates"] = db.execute(
-        "SELECT up.*, u.org FROM updates up JOIN users u ON u.id=up.author_id WHERE up.report_id=? "
+        "SELECT up.*, COALESCE(u.org, u.display_name, u.username) AS org FROM updates up JOIN users u ON u.id=up.author_id WHERE up.report_id=? "
         "OR (up.campaign_id IS NOT NULL AND up.campaign_id=?) ORDER BY up.id DESC",
         (r["id"], campaign["id"] if campaign else -1)).fetchall()
     if priv:
@@ -501,13 +624,20 @@ def detail(code):
         data["candidates"] = open_nearby(r["category"], r["lat"], r["lng"], MERGE_SEARCH_METRES,
                                          exclude=r["id"]) if r["status"] in ("new", "analyzed") else []
     role = g.user["role"] if g.user else None
-    admin_for_authority = role == "admin" and r["route"] == "gov" and not r["authority_id"]
+    act = acting_for(r)
+    waiting_ngo = r["status"] == "reviewed" and pathway == "ngo"
     data["can"] = {
         "review": role == "reviewer" and r["status"] in ("new", "analyzed"),
-        "claim": is_verified_ngo() and r["status"] == "reviewed",
+        "claim": is_verified_ngo() and r["status"] == "reviewed" and pathway != "government",
         "claim_blocked": role == "ngo" and not is_verified_ngo() and r["status"] == "reviewed",
-        "start": r["status"] in ("accepted", "funding", "authority") and (responsible(r) or admin_for_authority),
-        "fix": r["status"] == "assigned" and (responsible(r) or admin_for_authority),
+        "organize": can_organize(r, campaign, pathway, fallback),
+        "organize_signin": not g.user and r["status"] == "reviewed" and not campaign and (
+            pathway == "citizen" or (waiting_ngo and fallback == "citizen")),
+        "submit_authority": can_submit_authority(r, pathway, fallback),
+        "start": r["status"] in ("accepted", "funding", "authority") and act and not (
+            pathway == "citizen" and (not campaign or campaign["status"] not in ("live", "closed"))),
+        "fix": r["status"] == "assigned" and act,
+        "fix_direct": r["status"] == "assigned" and act and not resolution_needs_review(r, campaign),
         "recheck": role == "reviewer" and r["status"] == "fixed",
         "vote": data["followup"]["open"],
         "pdf": pdf_ready(r) and can_get_pdf(r),
@@ -730,20 +860,26 @@ def review(code):
         flash("Choose the cause before approving.", "bad")
         return redirect(url_for("main.detail", code=r["code"]))
     route = request.form.get("route") or "open"
-    if route not in ("ngo", "gov", "open"):
+    if route not in ("ngo", "gov", "open", "citizen"):
         flash("Choose a route.", "bad")
         return redirect(url_for("main.detail", code=r["code"]))
+    pathway = {"ngo": "ngo", "gov": "government", "open": "ngo", "citizen": "citizen"}[route]
+    if route == "citizen":
+        route = "open"                     # NGOs may still help; the community organiser leads
     authority = request.form.get("authority_name", "").strip()[:160] or None
     public = int(request.form.get("photo_public") == "1" and bool(r["photo"]))
-    move(r, ("new", "analyzed"), "approved", f"{category}, route {route}" + (f", {cause}" if cause else ""),
-         status="reviewed", cause=cause, photo_public=public, category=category, route=route,
+    move(r, ("new", "analyzed"), "approved", f"{category}, {pathway}-led, route {route}" + (f", {cause}" if cause else ""),
+         status="reviewed", cause=cause, photo_public=public, category=category, route=route, pathway=pathway,
          authority_name=authority if route == "gov" else None)
-    if route == "ngo":
+    if pathway == "citizen":
+        flash("Approved as citizen-led. The reporter can now launch a community campaign.", "good")
+    elif route == "ngo":
         agent.start("match", report_id=r["id"])
         flash("Approved. The agent is ranking verified NGOs and will offer the case to the best match.", "good")
     elif route == "gov":
         agent.start("authority", report_id=r["id"])
-        flash("Approved and routed to the responsible authority. No public fundraiser is created.", "good")
+        flash("Approved as government-led. No public fundraiser is created. If the authority has no AquaGuard "
+              "account, record the real submission on the case.", "good")
     else:
         flash("Approved. It is now public and open for any verified NGO to claim.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
@@ -792,15 +928,53 @@ def claim(code):
 
 
 def acting_for(r):
-    """Who may move this case forward: its NGO, its authority account, or an admin
-    recording progress for an authority that has no account."""
+    """Who may move this case forward: its NGO, authority account or citizen organiser; or,
+    for an authority with no account, an admin or the person who submitted the case to it."""
     if responsible(r):
         return True
-    return bool(g.user and g.user["role"] == "admin" and r["route"] == "gov" and not r["authority_id"])
+    u = g.get("user")
+    if not u or r["route"] != "gov" or r["authority_id"]:
+        return False
+    return u["role"] == "admin" or bool(r["authority_submitted_by"] and r["authority_submitted_by"] == u["id"])
+
+
+@bp.post("/r/<code>/authority")
+def authority_submission(code):
+    """Record a real submission of the case to a government authority (portal, helpline, letter).
+    AquaGuard cannot submit to offices without an account, so a person does it and records it."""
+    r = get_report(code)
+    analysis = analysis_of(r)
+    if not can_submit_authority(r, pathway_of(r, analysis), fallback_of(r, analysis)):
+        abort(403)
+    try:
+        channel = request.form.get("channel", "")
+        if channel not in AUTHORITY_CHANNELS:
+            raise FormError("Choose how you submitted the case.")
+        ref = text("reference", 80, "Enter the complaint or reference number (up to 80 characters).", required=True)
+        if len(ref) < 3:
+            raise FormError("Enter the complaint or reference number you were given.")
+        name = text("authority_name", 160, "Enter the authority's name.", required=True)
+        when = request.form.get("submitted_on", "").strip() or date.today().isoformat()
+        try:
+            if date.fromisoformat(when) > date.today():
+                raise ValueError
+        except ValueError:
+            raise FormError("The submission date must be today or earlier.") from None
+        if request.form.get("confirm") != "1":
+            raise FormError("Confirm that you really submitted the case.")
+    except FormError as err:
+        flash(str(err), "bad")
+        return redirect(url_for("main.detail", code=r["code"]) + "#authority")
+    move(r, "reviewed", "authority_submitted",
+         f"Submitted to {name} via {channel} on {when}, reference {ref} (recorded by {g.user['username']})",
+         status="authority", pathway="government", route="gov", authority_name=name, authority_channel=channel,
+         authority_ref=ref, authority_submitted_at=when, authority_submitted_by=g.user["id"])
+    flash("Submission recorded. Record progress here when the authority starts work.", "good")
+    return redirect(url_for("main.detail", code=r["code"]))
 
 
 @bp.post("/r/<code>/start")
-@need("ngo", "authority", "admin")
+@need("ngo", "authority", "admin", "citizen")
 def start_work(code):
     r = get_report(code)
     if not acting_for(r):
@@ -812,7 +986,7 @@ def start_work(code):
 
 
 @bp.post("/r/<code>/fix")
-@need("ngo", "authority", "admin")
+@need("ngo", "authority", "admin", "citizen")
 def fix(code):
     r = get_report(code)
     if not acting_for(r):
@@ -837,10 +1011,27 @@ def fix(code):
     except FormError as err:
         flash(str(err), "bad")
         return redirect(url_for("main.detail", code=r["code"]))
-    by = "" if responsible(r) else f" Recorded by admin for {r['authority_name']}."
-    move(r, "assigned", "fixed", f"Spent Rs {spent:,}. " + " ".join(up["clues"]) + by, status="fixed",
-         spent=spent, retest=retest, proof=up["name"], proof_pub=up["pub_name"], fixed_at=now())
-    flash("Resolution submitted. A reviewer will verify it independently.", "good")
+    by = "" if responsible(r) else f" Recorded by {g.user['username']} for {r['authority_name']}."
+    db = get_db()
+    campaign = db.execute("SELECT * FROM campaigns WHERE report_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+    detail = f"Spent Rs {spent:,}. " + " ".join(up["clues"]) + by
+    if resolution_needs_review(r, campaign):
+        move(r, "assigned", "fixed", detail, status="fixed",
+             spent=spent, retest=retest, proof=up["name"], proof_pub=up["pub_name"], fixed_at=now())
+        flash("Resolution submitted. A reviewer will verify it independently.", "good")
+        return redirect(url_for("main.detail", code=r["code"]))
+    # Routine, no money, not flagged: the responsible party's photo evidence resolves it.
+    note = ("Resolved with an after photo by the " + ("community organiser" if g.user["role"] == "citizen" else
+            "responsible organisation") + ". Routine case with no money involved, so no central verification; "
+            "the community can reopen it at follow-up.")
+    move(r, "assigned", "fixed", detail, status="confirmed", spent=spent, retest=retest, proof=up["name"],
+         proof_pub=up["pub_name"], fixed_at=now(), confirmed_at=now(), recheck_note=note)
+    log("confirmed", r["code"], note)
+    for c in db.execute("SELECT id, code FROM campaigns WHERE report_id=? AND status='live'", (r["id"],)).fetchall():
+        db.execute("UPDATE campaigns SET status='closed', closed_at=? WHERE id=?", (now(), c["id"]))
+        log("campaign_closed", c["code"], "Problem resolved")
+    db.commit()
+    flash("Resolved. Thank you! The community can reopen it if the problem comes back.", "good")
     return redirect(url_for("main.detail", code=r["code"]))
 
 

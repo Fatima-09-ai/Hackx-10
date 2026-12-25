@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, avatar, cat_chip, react_button, share_button, progress_rows, event_line, status_badge with context %}
 {% from "_comments.html" import comments_panel with context %}
+{% import "_pathway.html" as pw with context %}
 {% block title %}{{ c.headline }} · {{ t('app.name') }}{% endblock %}
 {% block page_class %}page-mid{% endblock %}
 {% block body %}
@@ -31,7 +32,7 @@
   <a href="{{ url_for('main.org_profile', uid=c.ngo_id) }}" class="ring">{{ avatar(c.org, c.ngo_id, 'md') }}</a>
   <div class="post-meta">
     <a class="post-name" href="{{ url_for('main.org_profile', uid=c.ngo_id) }}">{{ c.org }}{% if c.verified_at %}<span class="verified">{{ icon('verified') }}</span>{% endif %}</a>
-    <p class="post-sub">{{ t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ (c.published_at or c.created)|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
+    <p class="post-sub">{{ t('post.organiser') if card.citizen else t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ (c.published_at or c.created)|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
   </div>
   {% if c.status in ('live', 'closed') and c.verified_at %}
   <form method="post" action="{{ url_for('main.follow', org_id=c.ngo_id) }}" class="js-follow">
@@ -59,6 +60,7 @@
     {% if spent %}<div class="stat"><span class="stat-n" dir="ltr">{{ spent|rs }}</span><span class="stat-l">{{ t('campaign.receipts') }}</span></div>{% endif %}
     {% if mine.donated %}<div class="stat stat-good"><span class="stat-n" dir="ltr">{{ mine.donated|rs }}</span><span class="stat-l">{{ t('campaign.you_gave') }}</span></div>{% endif %}
   </div>
+  {% if not c.funding_target %}<p class="no-money no-money-big">{{ t('campaign.no_money') }}</p>{% endif %}
   {% if card.fund_pct >= 100 %}<p class="callout">{{ t('campaign.funded_note') }}</p>{% endif %}
   {% if mine.signup %}<p class="ok">{{ t('campaign.you_volunteer', role=t('role_v.' + mine.signup.role), status=t('vstatus.' + mine.signup.status)) }}</p>{% endif %}
   {{ event_line(c) }}
@@ -66,8 +68,9 @@
 
 {% if c.status == 'live' %}
 <div class="sticky-cta">
-  {% if c.funding_target %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
-  {% if c.volunteer_target and event_open %}<a class="btn btn-outline" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+  {% if card.donate %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
+  {% if c.volunteer_target and event_open %}<a class="btn {{ 'btn-outline' if card.donate else 'btn-primary' }}" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+  {% if gap.supplies|selectattr('missing')|list %}<a class="btn btn-outline" href="#supplies">{{ icon('briefcase') }}<span>{{ t('post.supplies') }}</span></a>{% endif %}
 </div>
 {% elif c.status == 'closed' %}
 <p class="callout">{{ t('campaign.closed') }}</p>
@@ -84,9 +87,48 @@
     <h2>{{ t('campaign.problem') }}</h2>
     <p dir="auto">{{ c.problem }}</p>
     {% if report %}<p><a href="{{ url_for('main.detail', code=report.code) }}">{{ icon('file') }} {{ t('campaign.see_report', code=report.code) }}</a></p>{% endif %}
-    <h2>{{ t('campaign.plan') }}</h2>
+    <h2>{{ t('campaign.plan_organiser') if card.citizen or not c.approved_by else t('campaign.plan') }}</h2>
     <p dir="auto">{{ c.plan }}</p>
   </section>
+  {% if gap.supplies or gap.volunteers.need or gap.funding.need %}
+  <section class="card" id="supplies">
+    <h2>{{ t('gap.title') }}</h2>
+    {{ pw.gap_table(gap) }}
+    {% if c.status == 'live' and gap.supplies|selectattr('missing')|list %}
+    <h3>{{ t('supplies.pledge') }}</h3>
+    {% if user %}
+    <form method="post" action="{{ url_for('main.pledge_supplies', code=c.code) }}" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="row">
+        <label>{{ t('supplies.item') }}
+          <select name="item" required>{% for s in gap.supplies if s.missing %}<option value="{{ s.item }}">{{ s.item }} ({{ t('gap.missing')|lower }}: {{ s.missing }})</option>{% endfor %}</select></label>
+        <label>{{ t('supplies.qty') }}<input name="qty" inputmode="numeric" required value="1" dir="ltr"></label>
+      </div>
+      <label>{{ t('supplies.note') }}<input name="note" maxlength="200"></label>
+      <button class="btn btn-primary">{{ icon('briefcase') }}<span>{{ t('supplies.pledge') }}</span></button>
+    </form>
+    {% else %}<p><a class="btn btn-outline" href="{{ url_for('main.login', next=request.path) }}">{{ t('nav.signin') }}</a></p>{% endif %}
+    {% endif %}
+    {% if mine.supplies %}<p class="ok">{{ t('supplies.yours') }}: {% for p in mine.supplies %}{{ p.qty }} × {{ p.item }}{% if p.status == 'received' %} ({{ t('supplies.received') }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% if not card.donate %}<p class="hint">{{ t('campaign.donate_verified') }}</p>{% endif %}
+    {% if pledges %}
+    <h3>{{ t('supplies.list') }}</h3>
+    <ul class="list">
+      {% for p in pledges %}
+      <li><span class="grow"><strong>{{ p.qty }} × {{ p.item }}</strong><small>{{ p.display_name or p.username }} · {{ p.created|ago }}{% if p.note %} · “{{ p.note }}”{% endif %}</small></span>
+        {% if organiser and p.status == 'pledged' %}
+        <form method="post" action="{{ url_for('main.supply_status', code=c.code, pid=p.id) }}" class="row-gap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-sm btn-soft" name="action" value="received">{{ t('supplies.mark_received') }}</button>
+          <button class="btn btn-sm btn-quiet" name="action" value="cancel">{{ t('supplies.cancel') }}</button>
+        </form>
+        {% else %}<span class="badge">{{ t('supplies.received') if p.status == 'received' else p.status }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
   {% if budget %}
   <section class="card">
     <h2>{{ t('campaign.budget') }}</h2>
@@ -121,7 +163,7 @@
   </section>
   {% endif %}
   <section class="card">
-    <h2>{{ t('campaign.ngo') }}</h2>
+    <h2>{{ t('organize.organiser') if card.citizen else t('campaign.ngo') }}</h2>
     <p><strong>{{ c.org }}</strong>{% if c.tagline %} · {{ c.tagline }}{% endif %}</p>
     {% if c.verified_at %}<p class="muted">{{ t('case.verified', reg=c.reg_no, authority=c.authority, date=c.verified_at|day) }}</p>{% endif %}
     {% if c.payment_info %}

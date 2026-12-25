@@ -273,3 +273,6 @@ def translate(lang, key, **params):
 from .i18n_extra import T_EXTRA  # noqa: E402
 
 T.update(T_EXTRA)
+from .i18n_v3 import T_V3  # noqa: E402
+
+T.update(T_V3)

@@ -102,7 +102,8 @@ def comments_for(target, tid):
 
 
 CAMPAIGN_SQL = """
-SELECT c.*, u.org, u.username AS org_username, u.verified_at, u.payment_info, u.reg_no, u.authority,
+SELECT c.*, COALESCE(u.org, u.display_name, u.username) AS org, u.role AS organizer_role,
+       u.username AS org_username, u.verified_at, u.payment_info, u.reg_no, u.authority,
        p.city AS org_city, p.demo AS org_demo, p.tagline,
        (SELECT COALESCE(SUM(amount),0) FROM donations d WHERE d.campaign_id=c.id) AS raised,
        (SELECT COUNT(DISTINCT user_id) FROM donations d WHERE d.campaign_id=c.id) AS donors,
@@ -132,12 +133,51 @@ def pct(part, whole):
     return min(100, round(100 * part / whole)) if whole else 0
 
 
+def pledged_supplies(campaign_id):
+    """{item: quantity pledged or received} for a campaign."""
+    return {row["item"]: row["n"] for row in get_db().execute(
+        "SELECT item, SUM(qty) AS n FROM supply_pledges WHERE campaign_id=? AND status IN ('pledged','received') "
+        "GROUP BY item", (campaign_id,))}
+
+
+def campaign_gap(c):
+    """Required minus available for volunteers, supplies and money. c needs raised and volunteers."""
+    from .resources import gap
+    return gap(json.loads(c["supplies"] or "[]"), pledged_supplies(c["id"]), c["volunteer_target"],
+               c["volunteers"], c["funding_target"], c["raised"])
+
+
+def check_resources(campaign_id):
+    """Record the moment a live campaign first has everything it asked for (a timeline stage)."""
+    db = get_db()
+    c = db.execute(CAMPAIGN_SQL + " WHERE c.id=?", (campaign_id,)).fetchone()
+    if not c or c["status"] != "live" or c["resources_met_at"]:
+        return
+    if not (json.loads(c["supplies"] or "[]") or c["volunteer_target"] or c["funding_target"]):
+        return
+    if campaign_gap(c)["complete"]:
+        db.execute("UPDATE campaigns SET resources_met_at=? WHERE id=? AND resources_met_at IS NULL", (now(), c["id"]))
+        code = c["code"]
+        if c["report_id"]:
+            code = db.execute("SELECT code FROM reports WHERE id=?", (c["report_id"],)).fetchone()["code"]
+        log("resources_gathered", code, f"Campaign {c['code']}: volunteers, supplies and funding targets met",
+            actor="AquaGuard AI")
+        db.commit()
+
+
+def donations_allowed(c):
+    """Money only goes to verified organisations; citizen organisers ask for time and supplies."""
+    return bool(c["funding_target"]) and c["organizer_kind"] != "citizen" and bool(c["verified_at"])
+
+
 def campaign_card(c):
     photos = json.loads(c["photos"] or "[]")
+    supplies = json.loads(c["supplies"] or "[]")
     return {"type": "campaign", "id": c["id"], "row": c, "photos": photos,
             "group": group_of(c["category"]), "when": c["published_at"] or c["created"],
             "fund_pct": pct(c["raised"], c["funding_target"]),
-            "vol_pct": pct(c["volunteers"], c["volunteer_target"])}
+            "vol_pct": pct(c["volunteers"], c["volunteer_target"]),
+            "supplies": supplies, "donate": donations_allowed(c), "citizen": c["organizer_kind"] == "citizen"}
 
 
 def report_card(r):
@@ -343,7 +383,7 @@ def campaign(code):
     if tab not in ("about", "updates", "impact"):
         tab = "about"
     report = db.execute("SELECT * FROM reports WHERE id=?", (c["report_id"],)).fetchone() if c["report_id"] else None
-    updates = db.execute("SELECT up.*, u.org FROM updates up JOIN users u ON u.id=up.author_id "
+    updates = db.execute("SELECT up.*, COALESCE(u.org, u.display_name, u.username) AS org FROM updates up JOIN users u ON u.id=up.author_id "
                          "WHERE up.campaign_id=? OR (up.report_id IS NOT NULL AND up.report_id=?) "
                          "ORDER BY up.id DESC", (c["id"], c["report_id"] or -1)).fetchall()
     mine = {"donated": 0, "signup": None}
@@ -356,12 +396,78 @@ def campaign(code):
     card = decorate([campaign_card(c)])[0]
     spent = db.execute("SELECT COALESCE(SUM(amount),0) FROM updates WHERE campaign_id=? AND kind='receipt'",
                        (c["id"],)).fetchone()[0]
+    mine["supplies"] = db.execute("SELECT * FROM supply_pledges WHERE campaign_id=? AND user_id=? AND status!='cancelled' "
+                                  "ORDER BY id", (c["id"], g.user["id"])).fetchall() if g.get("user") else []
+    organiser = bool(g.get("user") and g.user["id"] == c["ngo_id"])
+    pledges = db.execute("SELECT p.*, u.display_name, u.username FROM supply_pledges p JOIN users u ON u.id=p.user_id "
+                         "WHERE p.campaign_id=? AND p.status!='cancelled' ORDER BY p.id", (c["id"],)).fetchall() \
+        if organiser or is_staff() else []
     return render_template(
         "campaign.html", c=c, card=card, tab=tab, report=report, updates=updates,
         budget=json.loads(c["budget"] or "[]"), timeline=json.loads(c["timeline"] or "[]"),
         roles=roles_for(c["id"]), mine=mine, comments=comments_for("campaign", c["id"]),
-        followed=followed_ids(), event_open=event_open(c), spent=spent,
+        followed=followed_ids(), event_open=event_open(c), spent=spent, gap=campaign_gap(c),
+        organiser=organiser, pledges=pledges,
         evidence=[u for u in updates if u["kind"] == "evidence" and u["photo_pub"]])
+
+
+# ------------------------------------------------------------ supplies
+@bp.post("/c/<code>/supplies")
+def pledge_supplies(code):
+    """Pledge supplies or equipment to a live campaign (stored; the organiser marks them received)."""
+    blocked = need_login()
+    if blocked:
+        return blocked
+    c = get_campaign(code, public_only=True)
+    db = get_db()
+    gap = campaign_gap(c)
+    target = url_for("main.campaign", code=c["code"]) + "#supplies"
+    key = ("supplies", g.user["id"])
+    try:
+        if c["status"] != "live":
+            raise FormError(t("err.supplies_closed"))
+        if limiter().blocked(key, 3600, 30):
+            raise FormError(t("err.too_many"))
+        item = request.form.get("item", "")
+        row = next((s for s in gap["supplies"] if s["item"] == item), None)
+        if row is None:
+            raise FormError(t("supplies.choose"))
+        if row["missing"] <= 0:
+            raise FormError(t("supplies.covered"))
+        qty = number("qty", 1, row["missing"], t("supplies.qty"), int, True)
+        note = request.form.get("note", "").strip()[:200] or None
+    except FormError as err:
+        flash(str(err), "bad")
+        return redirect(target)
+    db.execute("INSERT INTO supply_pledges(campaign_id, user_id, item, qty, note, created) VALUES(?,?,?,?,?,?)",
+               (c["id"], g.user["id"], row["item"], qty, note, now()))
+    log("supply_pledge", c["code"], f"{qty} x {row['item']}")
+    db.commit()
+    limiter().add(key)
+    check_resources(c["id"])
+    flash(t("ok.supplies", qty=qty, item=row["item"]), "good")
+    return redirect(target)
+
+
+@bp.post("/c/<code>/supplies/<int:pid>")
+def supply_status(code, pid):
+    """The organiser marks a pledge received; the person who pledged (or the organiser) cancels it."""
+    blocked = need_login()
+    if blocked:
+        return blocked
+    c = get_campaign(code)
+    db = get_db()
+    p = db.execute("SELECT * FROM supply_pledges WHERE id=? AND campaign_id=?", (pid, c["id"])).fetchone() or abort(404)
+    action = request.form.get("action")
+    organiser = g.user["id"] == c["ngo_id"]
+    if action == "received" and organiser and p["status"] == "pledged":
+        db.execute("UPDATE supply_pledges SET status='received' WHERE id=?", (pid,))
+    elif action == "cancel" and (organiser or g.user["id"] == p["user_id"]) and p["status"] == "pledged":
+        db.execute("UPDATE supply_pledges SET status='cancelled' WHERE id=?", (pid,))
+    else:
+        abort(403)
+    db.commit()
+    return redirect(url_for("main.campaign", code=c["code"]) + "#supplies")
 
 
 @bp.get("/c/<code>/photo/<int:index>")
@@ -404,7 +510,7 @@ def donate(code):
     if request.method == "GET":
         return render_template("donate.html", c=c, choices=DONATION_CHOICES, nonce=secrets.token_hex(16),
                                card=campaign_card(c))
-    if c["status"] != "live" or not c["funding_target"]:
+    if c["status"] != "live" or not donations_allowed(c):
         flash(t("err.donations_closed"), "bad")
         return redirect(url_for("main.campaign", code=c["code"]))
     nonce = request.form.get("nonce", "")
@@ -442,6 +548,7 @@ def donate(code):
     log("donation", c["code"], f"Rs {amount} (simulated)")
     db.commit()
     limiter().add(key)
+    check_resources(c["id"])
     return redirect(url_for("main.donation_thanks", code=c["code"], did=cur.lastrowid))
 
 
@@ -513,6 +620,7 @@ def volunteer(code):
         db.rollback()
         flash(t("err.volunteer_twice"), "bad")
         return redirect(url_for("main.volunteer", code=c["code"]))
+    check_resources(c["id"])
     flash(t("ok.volunteer"), "good")
     return redirect(url_for("main.volunteer", code=c["code"]))
 
@@ -741,7 +849,7 @@ def impact():
         return render_template("impact.html", anonymous=True)
     db = get_db()
     reports = db.execute(REPORT_SQL + " WHERE r.user_id=? ORDER BY r.id DESC", (u["id"],)).fetchall()
-    donations = db.execute("SELECT d.*, c.code, c.headline, c.category, u.org FROM donations d "
+    donations = db.execute("SELECT d.*, c.code, c.headline, c.category, COALESCE(u.org, u.display_name, u.username) AS org FROM donations d "
                            "JOIN campaigns c ON c.id=d.campaign_id JOIN users u ON u.id=c.ngo_id "
                            "WHERE d.user_id=? ORDER BY d.id DESC", (u["id"],)).fetchall()
     signups = db.execute("SELECT s.*, r.role, c.code, c.headline, c.event_date, c.event_start, c.event_end, c.place, "
@@ -764,7 +872,7 @@ def impact():
         (u["id"], u["id"], u["id"], u["id"]))}
     feed = []
     if supported:
-        for up in db.execute(f"SELECT up.*, c.code, c.headline, u.org FROM updates up JOIN campaigns c "
+        for up in db.execute(f"SELECT up.*, c.code, c.headline, COALESCE(u.org, u.display_name, u.username) AS org FROM updates up JOIN campaigns c "
                              f"ON c.id=up.campaign_id JOIN users u ON u.id=up.author_id WHERE up.campaign_id IN "
                              f"({','.join('?' * len(supported))}) ORDER BY up.id DESC LIMIT 20", tuple(supported)):
             feed.append({"when": up["created"], "kind": "update", "row": up})

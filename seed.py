@@ -612,6 +612,93 @@ class Seeder:
         db.commit()
         return True
 
+    # ------------------------------------------ decentralised resolution demo
+    def demo_v3(self):
+        """Citizen-led and government-led examples that go through the real automatic path
+        (routine and low-risk, so no central review). Add-only, like the rest of the seed."""
+        db = self.db
+        if db.execute("SELECT 1 FROM meta WHERE key='demo_seed_v3'").fetchone():
+            print("The decentralised resolution demo data is already present.")
+            return False
+        citizen = self.uid("citizen")
+        if citizen is None:
+            return False
+        self.app.config["AUTO_APPROVE"] = True
+        park = self.report("AG-LHR020", 2, "cleanup", "issue", 31.5438, 74.3360, "Race Course Park, Lahore",
+                           "Plastic bottles and wrappers are littered all over the park lawns near the walking track. "
+                           "We need volunteers to clean it up this weekend.",
+                           photo=demo_photo("park-minar"), user=citizen, spread=2, photo_credit=credit("park-minar"))
+        trees = self.report("AG-LHR021", 1, "plantation", "issue", 31.4805, 74.3239,
+                            "Road to the girls' school, Model Town, Lahore",
+                            "There are no shade trees on the road to the girls' school. Neighbours want to plant "
+                            "saplings and water them.", photo=demo_photo("tree-road"), user=citizen, spread=2,
+                            photo_credit=credit("tree-road"))
+        leak = self.report("AG-RWP001", 1, "water_leak", "leak", 33.5970, 73.0470, "Murree Road, Rawalpindi",
+                           "A burst supply pipe beside Murree Road has been leaking for two days and the water "
+                           "is damaging the road.", photo=demo_photo("pipe-leak", mirror=True), user=citizen,
+                           spread=2, blocked=1, photo_credit=credit("pipe-leak"))
+        for rid, days in ((park, 1.98), (trees, 0.98), (leak, 0.97)):
+            if rid:
+                self.run_agent("intake", days, report_id=rid)
+        if leak and db.execute("SELECT status FROM reports WHERE id=?", (leak,)).fetchone()[0] == "analyzed":
+            # Faces in the photo: a reviewer checked the blurred copy, then the case went to the authority.
+            name = "City water and sanitation agency (WASA) or the local municipal committee"
+            self.step("AG-RWP001", "approved", 0.9, "reviewer", "government-led after checking the blurred photo",
+                      status="reviewed", pathway="government", route="gov", photo_public=1, authority_name=name)
+            self.run_agent("authority", 0.89, report_id=leak)
+        if park:
+            r = db.execute("SELECT * FROM reports WHERE id=?", (park,)).fetchone()
+            if r["status"] == "analyzed":           # e.g. faces were blurred: a reviewer checked it
+                self.step("AG-LHR020", "approved", 1.9, "reviewer", "citizen-led after checking the blurred photo",
+                          status="reviewed", pathway="citizen", route="open", photo_public=1)
+            r = db.execute("SELECT * FROM reports WHERE id=?", (park,)).fetchone()
+            supplies = [{"item": "Pairs of gloves", "qty": 30, "unit": "pairs", "have": 5},
+                        {"item": "Garbage bags", "qty": 50, "unit": "bags", "have": 0},
+                        {"item": "Rakes or brooms", "qty": 5, "unit": "pieces", "have": 2},
+                        {"item": "First-aid kit", "qty": 1, "unit": "kits", "have": 0}]
+            event = (date.today() + timedelta(days=(5 - date.today().weekday()) % 7 or 7)).isoformat()
+            cur = db.execute(
+                """INSERT INTO campaigns(code, report_id, ngo_id, category, headline, caption, problem, plan, budget,
+                     funding_target, volunteer_target, timeline, place, lat, lng, event_date, event_start, event_end,
+                     eligibility, safety, photos, credit, status, created, published_at, ai_engine, demo,
+                     organizer_kind, supplies)
+                   VALUES(?,?,?,?,?,?,?,?,'[]',0,20,'[]',?,?,?,?,?,?,?,?,?,?, 'live', ?, ?, 'local', 1, 'citizen', ?)""",
+                ("CMP-PARK20", park, citizen, "cleanup", "Don't just wish for change. Be the change.",
+                 "Plastic bottles and wrappers cover the lawns of Race Course Park. Help us find 20 volunteers and "
+                 "collect 30 pairs of gloves, 50 garbage bags and 5 rakes. We don't need money. We need you.",
+                 f"A citizen report of litter at {r['place']}: {r['description']}",
+                 "Clean the lawns in teams of five with a team leader, sort plastic for recycling, and hand the "
+                 "bags to the municipal waste service.", r["place"], round(r["lat"], 3), round(r["lng"], 3),
+                 event, "08:00", "11:00", "Anyone 16 or older; younger volunteers with a parent or guardian.",
+                 "Gloves and masks provided; closed shoes; no handling of sharp, medical or chemical waste.",
+                 json.dumps([r["photo_pub"]] if r["photo_pub"] else []), r["credit"], ago(1.5), ago(1.4),
+                 json.dumps(supplies)))
+            cid = cur.lastrowid
+            db.execute("INSERT INTO volunteer_roles(campaign_id, role, slots, qualified_only) VALUES(?, 'cleanup', 18, 0)",
+                       (cid,))
+            db.execute("INSERT INTO volunteer_roles(campaign_id, role, slots, qualified_only) VALUES(?, 'logistics', 2, 0)",
+                       (cid,))
+            self.step("AG-LHR020", "organizer_joined", 1.5, "citizen", "Ayesha (demo citizen) leads a community campaign",
+                      status="funding", organizer_id=citizen, claimed_at=ago(1.5))
+            security.log("campaign_created", "CMP-PARK20", "Community campaign (demo)", actor="citizen", at=ago(1.5), db=db)
+            security.log("campaign_published", "CMP-PARK20", "Published by the organiser: no money and no hazardous "
+                         "work, so no central approval needed", actor="citizen", at=ago(1.4), db=db)
+            role_id = db.execute("SELECT id FROM volunteer_roles WHERE campaign_id=? AND role='cleanup'", (cid,)).fetchone()[0]
+            crowd = [self.uid(f"demo_person_{i:02d}") for i in range(1, 41)]
+            for person in [p for p in crowd if p][5:13]:
+                db.execute("INSERT OR IGNORE INTO volunteer_signups(campaign_id, role_id, user_id, status, created) "
+                           "VALUES(?,?,?, 'applied', ?)", (cid, role_id, person, ago(1)))
+            for person, item, qty in ((crowd[13], "Pairs of gloves", 10), (crowd[14], "Garbage bags", 30),
+                                      (crowd[15], "First-aid kit", 1)):
+                if person:
+                    db.execute("INSERT INTO supply_pledges(campaign_id, user_id, item, qty, created) VALUES(?,?,?,?,?)",
+                               (cid, person, item, qty, ago(0.8)))
+            security.log("supply_pledge", "CMP-PARK20", "3 demo supply pledges", actor="seed", db=db)
+        self.app.config["AUTO_APPROVE"] = False
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('demo_seed_v3', ?)", (ago(0),))
+        db.commit()
+        return True
+
 
 def main():
     reset = "--reset" in sys.argv
@@ -626,7 +713,10 @@ def main():
         print("Old data deleted.")
 
     app = create_app()
-    app.config.update(AGENT_SYNC=True, AI_ENGINE="local" if "--claude" not in sys.argv else "claude")
+    # The scripted history below records people's decisions itself, so the agent's automatic
+    # approval of routine reports is off for it (demo_v3 turns it on for its own examples).
+    app.config.update(AGENT_SYNC=True, AUTO_APPROVE=False,
+                      AI_ENGINE="local" if "--claude" not in sys.argv else "claude")
     with app.app_context():
         db = get_db()
         seeder = Seeder(app, db)
@@ -634,6 +724,9 @@ def main():
             seeder.legacy()
             print("Original sample reports created.")
         added = seeder.demo()
+        db.commit()
+        if seeder.demo_v3():
+            print("Citizen-led and government-led demo cases added (AG-LHR020, AG-LHR021, AG-RWP001).")
         db.commit()
 
     out = DATA / "demo_accounts.txt"

@@ -12,9 +12,14 @@ sanitation, blocked drainage, community cleanups and tree plantation.
 - **The AquaGuard agent** analyses each report, screens severity and duplicates, suggests who
   should act (government authority or NGO), writes a case PDF, ranks verified NGOs, offers the
   case to one NGO at a time and drafts campaigns. Every step's real status is stored and shown.
-- **People decide**: a reviewer approves every report and route; NGOs accept or decline offers and
-  approve their campaign text; a reviewer or admin approves campaigns before they go public;
-  a reviewer verifies every resolution.
+- **Three resolution pathways**: the AI recommends **citizen-led** (cleanups, tree planting,
+  awareness), **NGO-led** (specialist work such as pumps and water treatment) or
+  **government-led** (public pipes, drains, municipal services), with reasoning, severity, a suggested
+  solution, a resource estimate and the stakeholders. Citizens can **lead a campaign themselves**
+  when the work is suitable for volunteers; no NGO is needed.
+- **Decentralised decisions**: routine, low-risk reports go ahead without a central administrator.
+  A person still reviews suspicious reports (possible duplicates, reused photos), uncertain AI
+  results, safety-sensitive problems, photos with faces, and any campaign that asks for money.
 - **The public feed** shows reviewed citizen posts and approved NGO campaigns, with simulated
   donations, volunteer registration, likes, comments, shares and saves.
 
@@ -57,6 +62,35 @@ clean demo. Demo usernames and random passwords are printed and saved in
 | `ngo_new` | Unverified NGO | Shows what verification blocks |
 | `authority_lhr` | Government office (demo) | Works a government-route case (AG-LHR010) |
 
+## Decentralised resolution
+
+| Pathway | Who leads | Timeline (each stage only completes on a real event) |
+| --- | --- | --- |
+| Citizen-led | The reporting citizen as community organiser | Reported, AI analysed, Campaign published, Resources gathered, Action started, Resolved |
+| NGO-led | The best-matched verified NGO that accepts | Reported, AI analysed, NGO matched, NGO accepted, Action started, Resolved |
+| Government-led | The responsible authority | Reported, AI analysed, PDF generated, Submitted to authority, In progress, Resolved |
+
+- **Classification and estimates are rule-based** (`aquaguard/ai.py` `classify_pathway`,
+  `aquaguard/resources.py`) and labelled as such. Claude, when switched on, still only does the photo
+  analysis and campaign wording. Funding is estimated only for NGO work that needs parts or services,
+  as a rough range to confirm after inspection.
+- **Low-risk check** (`ai.review_gate`): routine reports move on automatically. Suspicious, uncertain,
+  safety-sensitive or face-containing reports wait for a reviewer, who can choose any pathway.
+- **Community campaigns**: the organiser edits the AI's volunteers, supplies and plan, previews the
+  AI-drafted post and publishes it. With no money and no hazardous roles, nobody else must approve it.
+  Citizens never collect money ("We don't need money. We need you."). Donations go only to verified
+  organisations and are still simulated.
+- **Supplies**: people pledge supplies or equipment; organisers mark them received. Each campaign
+  shows what is needed, available and still missing (volunteers, supplies, money).
+- **Government cases are never marked submitted by the app** unless the authority has an AquaGuard
+  account (in-app delivery). Otherwise the reporter or staff submit the case PDF themselves and record
+  the channel and reference number.
+- **Resolution**: a routine case without money is resolved by the organiser's or organisation's
+  after photo, and the community can still reopen it. Money, drinking water, flagged reports and fixes
+  recorded on an authority's behalf go to a reviewer.
+- **Database**: schema version 3 adds columns and a `supply_pledges` table. Nothing is rebuilt, and the
+  app copies the database to `instance/backups/` before upgrading.
+
 ## Recommended hackathon demo (about 8 minutes)
 
 Use two browser windows (one private) so you can be the public in one and staff in the other.
@@ -68,21 +102,28 @@ Use two browser windows (one private) so you can be the public in one and staff 
 3. **Citizen** (`citizen`): donate Rs 500 (simulated, labelled), register as a volunteer for
    "Plant today. Shade tomorrow." (she is already on the Lahore cleanup team), then open
    **My Impact** to see the donation, upcoming activities and badges.
-4. **Report** (`/report`): type "garbage dumped near the school, we need bins" and watch the AI
-   suggest the category; submit with any photo. The case page shows the agent's real step-by-step progress.
-5. **Reviewer** (`reviewer`): open the new report (or `AG-LHR009`). Show the AI analysis (predictions
+4. **Citizen-led** (`citizen`): open `AG-LHR020` and its live campaign: "We don't need money. We need
+   you.", volunteers and supplies with needed/available/missing, no Donate button. Open `AG-LHR021`
+   and click **Become the community organiser**: the AI's volunteers, supplies and plan are prefilled;
+   edit, draft the post, preview and **Publish now**, with no admin involved. Pledge supplies from another
+   account and watch the gap close.
+5. **Government-led**: open `AG-RWP001` as `citizen`: the PDF is generated, but "Submitted to authority"
+   stays open until you record a real submission (channel and reference number). Report a new problem
+   (`/report`), for example "burst pipe on the main road", to see the AI choose the pathway live.
+6. **Reviewer** (`reviewer`): open `AG-LHR009`, or report something unclear or unsafe (for example
+   "syringes in the park") to see it held for review. Show the AI analysis (predictions
    labelled apart from facts), missing information, duplicates, the case PDF and the suggested route.
    Approve with the **NGO** route for the bins report: the agent ranks NGOs (40/30/20/10) and offers it.
    Approve a pipe leak with the **government** route: no fundraiser is created.
-6. **NGO** (`ngo_karachi`): open the NGO portal, see the match score and explanation, download the PDF,
+7. **NGO** (`ngo_karachi`): open the NGO portal, see the match score and explanation, download the PDF,
    accept with a plan, budget, target and volunteer roles. The agent drafts the campaign from those
    facts only; edit and submit it. (Decline instead to show the offer moving to the next NGO.)
-7. **Reviewer or admin**: approve the campaign; the NGO publishes it and it appears in the feed.
-8. **NGO**: approve volunteers, mark attendance, post an update or receipt, mark work started and
+8. **Reviewer or admin**: approve the campaign; the NGO publishes it and it appears in the feed.
+9. **NGO**: approve volunteers, mark attendance, post an update or receipt, mark work started and
    submit the resolution with an after photo. **Reviewer** verifies it; the campaign closes.
-9. **Admin** (`admin`): dashboard statistics, campaign approval, government routing, funding and
+10. **Admin** (`admin`): dashboard statistics, campaign approval, government routing, funding and
    volunteer monitoring, NGO verification, PDFs, and the tamper-evident audit log.
-10. Switch to **اردو** or **سنڌي**: the whole public app turns right-to-left.
+11. Switch to **اردو** or **سنڌي**: the whole public app turns right-to-left.
 
 ## Put it online (free, no card)
 
@@ -157,7 +198,8 @@ returned" votes after the follow-up period still reopen a verified case.
 
     python -m pytest -q
 
-78 tests cover the original rules, privacy, security and workflow, plus the database upgrade
+89 tests cover the three resolution pathways end to end, the low-risk check, supply pledges,
+the database upgrade with its backup and the new PDF sections, plus the original rules, privacy, security and workflow, plus the database upgrade
 keeping every row, the agent steps and PDF, smart routing, the matching formula, the full NGO and
 government lifecycles, campaign approval, donation validation and idempotency, volunteer
 overbooking and qualified-only roles, the feed and reactions, sign-up, the Claude fallbacks, and
@@ -173,6 +215,7 @@ the online settings behind proxies.
 | `aquaguard/portal.py` | NGO portal, offers, campaign editor and approval, PDFs, admin dashboard |
 | `aquaguard/agent.py` | The stateful AI workflow and its stored step progress |
 | `aquaguard/ai.py` | Local analysis, optional Claude, routing and campaign drafting |
+| `aquaguard/resources.py` | Rule-based resource estimates (volunteers, supplies, funding) and the needed/available gap |
 | `aquaguard/matching.py` | NGO ranking (expertise 40%, coverage 30%, availability 20%, performance 10%) |
 | `aquaguard/pdfgen.py` | Case report PDFs |
 | `aquaguard/categories.py` | Categories, feed groups, authorities, volunteer roles, keywords |

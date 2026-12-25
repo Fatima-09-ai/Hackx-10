@@ -11,7 +11,7 @@
 {%- endmacro %}
 
 {% macro status_badge(r) -%}
-  <span class="badge status-{{ r.status }}">{{ t('status.' + r.status) }}</span>
+  <span class="badge status-{{ r.status }}">{{ status_text(r) }}</span>
 {%- endmacro %}
 
 {% macro cat_chip(category, cls='') -%}
@@ -96,7 +96,7 @@
     <a href="{{ url_for('main.org_profile', uid=c.ngo_id) }}" class="post-avatar ring">{{ avatar(c.org, c.ngo_id, 'md') }}</a>
     <div class="post-meta">
       <a class="post-name" href="{{ url_for('main.org_profile', uid=c.ngo_id) }}">{{ c.org }}{% if c.verified_at %}<span class="verified" title="{{ t('post.verified_ngo') }}">{{ icon('verified') }}</span>{% endif %}</a>
-      <p class="post-sub">{{ t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ card.when|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
+      <p class="post-sub">{{ t('post.organiser') if card.citizen else t('post.verified_ngo') if c.verified_at else t('post.ngo') }} · {{ c.org_city or c.place }} · {{ card.when|ago }}{% if c.demo or c.org_demo %} · <span class="demo-tag">{{ t('post.demo') }}</span>{% endif %}</p>
     </div>
     <details class="post-menu">
       <summary class="icon-btn" aria-label="{{ t('post.more') }}">{{ icon('dots') }}</summary>
@@ -135,10 +135,12 @@
 
   <div class="post-progress">{{ progress_rows(c, card.fund_pct, card.vol_pct) }}</div>
 
+  {% if not c.funding_target %}<p class="no-money">{{ t('campaign.no_money') }}</p>{% endif %}
   {% if c.status == 'live' %}
   <div class="post-cta">
-    {% if c.funding_target %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
-    {% if c.volunteer_target %}<a class="btn btn-outline" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+    {% if card.donate %}<a class="btn btn-primary" href="{{ url_for('main.donate', code=c.code) }}">{{ icon('heart', 'fill') }}<span>{{ t('post.donate') }}</span></a>{% endif %}
+    {% if c.volunteer_target %}<a class="btn {{ 'btn-primary' if not card.donate else 'btn-outline' }}" href="{{ url_for('main.volunteer', code=c.code) }}">{{ icon('users') }}<span>{{ t('post.volunteer') }}</span></a>{% endif %}
+    {% if card.supplies %}<a class="btn btn-outline" href="{{ url_for('main.campaign', code=c.code) }}#supplies">{{ icon('briefcase') }}<span>{{ t('post.supplies') }}</span></a>{% endif %}
   </div>
   {% endif %}
   {{ event_line(c) }}

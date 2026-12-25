@@ -667,3 +667,27 @@ html[dir="rtl"] .back .i { transform: scaleX(-1); }
 html[dir="rtl"] .pdf-actions { margin: 0.15rem 2.15rem 0.6rem 0; }
 .pdf-actions .btn { min-height: 46px; }
 p.pdf-actions { display: block; }
+
+/* ---- Decentralised resolution: pathways, community organisers, supplies ---- */
+.pathway-progress .eyebrow { margin: 0 0 0.4rem; }
+.lifecycle li small { display: block; font-weight: 400; font-size: 0.68rem; color: var(--muted); }
+.pathway-pick { display: flex; align-items: center; gap: 0.5rem; font-size: 1.1rem; margin: 0.2rem 0 0.4rem; }
+.pathway-pick .i { width: 22px; height: 22px; }
+.pathway-citizen strong { color: var(--green-800); }
+.need-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 0.6rem; margin: 0.4rem 0 0.6rem; }
+.need { background: var(--green-50); border: 1px solid var(--green-200); border-radius: var(--radius-sm); padding: 0.6rem 0.7rem; display: grid; gap: 0.15rem; }
+.need-n { font-size: 1.35rem; font-weight: 800; color: var(--green-900); line-height: 1.1; }
+.need-n .i { width: 22px; height: 22px; }
+.need-l { font-size: 0.8rem; color: var(--ink-2); }
+.no-money { font-weight: 800; color: var(--green-800); margin: 0.5rem 0; }
+.no-money-big { font-size: 1.15rem; text-align: center; background: var(--green-50); border: 1px dashed var(--green-300, var(--green-200)); border-radius: var(--radius); padding: 0.8rem; }
+.supply-grid { display: grid; grid-template-columns: 2.2fr 0.8fr 1fr 0.9fr; gap: 0.4rem; align-items: center; }
+.supply-grid .field-label { font-size: 0.75rem; }
+table.gap td.met { color: var(--green-800); font-weight: 700; }
+.plan-list { margin: 0.2rem 0 0.6rem; padding-inline-start: 1.3rem; }
+.plan-list li { margin: 0.25rem 0; }
+.steps-list.compact li { padding: 0.25rem 0; }
+.callout-panel { border: 2px solid var(--green-200); background: var(--green-50); }
+.post-preview { margin: 1rem 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); padding: 0.8rem; }
+.post-preview .post-media { border-radius: var(--radius); overflow: hidden; }
+@media (max-width: 640px) { .supply-grid { grid-template-columns: 1.5fr 0.7fr 0.9fr 0.7fr; gap: 0.25rem; } .supply-grid input { padding-inline: 0.4rem; } }

@@ -77,8 +77,15 @@ def test_upgrade_keeps_every_existing_row(tmp_path):
     assert rows["AG-OLD2"]["category"] == "contamination" and rows["AG-OLD2"]["route"] is None
     assert con.execute("SELECT org FROM users").fetchone()[0] == "Old NGO"
     assert con.execute("SELECT amount FROM pledges").fetchone()[0] == 500
-    assert con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "2"
+    assert con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "3"
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert rows["AG-OLD1"]["pathway"] == "ngo" and rows["AG-OLD2"]["pathway"] is None
+    # The database was copied before the schema changed, once.
+    backups = list((tmp_path / "backups").glob("aquaguard-v1-before-upgrade-*.db"))
+    assert len(backups) == 1
+    old = connect(backups[0])
+    assert {r["code"] for r in old.execute("SELECT code FROM reports")} == {"AG-OLD1", "AG-OLD2"}
+    old.close()
     con.execute("INSERT INTO users(username, pw, role, created) VALUES('c','x','citizen','2026-01-03')")
 
 
@@ -86,15 +93,18 @@ def test_upgrade_keeps_every_existing_row(tmp_path):
 def test_report_is_analysed_screened_routed_and_gets_a_pdf(app, client):
     code = code_from(submit(client, "garbage", "Garbage dumped by the school for weeks, flies everywhere"))
     r = report_row(app, code)
-    assert r["status"] == "analyzed"
     analysis = json.loads(r["analysis"])
     assert analysis["category"] == "garbage"
-    assert analysis["review"]["required"] is True
+    assert analysis["review"]["required"] is False                 # routine and low-risk
     assert analysis["route"]["route"] == "gov"                     # routine collection: not charity
+    assert analysis["pathway"]["pathway"] == "government"
+    assert r["status"] == "reviewed" and r["pathway"] == "government" and r["route"] == "gov"
+    assert not r["authority_id"]                                   # no account: not submitted
     assert "children" in analysis["hazards"]
     steps = q(app, "SELECT step, status FROM agent_steps WHERE report_id=? ORDER BY id", r["id"])
     assert [(s["step"], s["status"]) for s in steps] == [("analyze", "done"), ("screen", "done"),
-                                                          ("route", "done"), ("pdf", "done")]
+                                                          ("route", "done"), ("pdf", "done"),
+                                                          ("authority", "done"), ("pdf", "done")]
     assert (app.config["DATA_DIR"] / "reports" / r["pdf"]).read_bytes().startswith(b"%PDF")
     assert '"r.hazard_children"' in r["reasons"]                   # hazard raises the published score
 
@@ -138,7 +148,8 @@ def test_matching_uses_published_weights_and_excludes_ineligible(app, client):
     profile(app, "ngo1", ["garbage", "cleanup"], capacity=4, rating=0.9)
     profile(app, "ngo2", ["plantation"], capacity=2, rating=0.5)      # related group? no: environment
     profile(app, "ngo3", ["garbage"])                                 # not verified
-    code = code_from(submit(client, "garbage", "No bins at the market"))
+    code = code_from(submit(client, "garbage", "Please look at the market"))   # uncertain: no offer yet
+    assert report_row(app, code)["status"] == "analyzed"
     with app.app_context():
         r = get_db().execute("SELECT * FROM reports WHERE code=?", (code,)).fetchone()
         ranking = matching.rank(get_db(), r)
@@ -161,9 +172,8 @@ def test_ngo_route_offer_decline_accept_campaign_donate_volunteer_resolve(app, c
     login(reporter, "ayesha")
     code = code_from(submit(reporter, "garbage", "Please install dustbins, garbage everywhere"))
     rev = login(app.test_client(), "rev")
-    assert post(rev, f"/r/{code}/review", decision="approve", route="ngo", photo_public="1").status_code == 302
     r = report_row(app, code)
-    assert r["status"] == "matched"
+    assert r["status"] == "matched" and r["pathway"] == "ngo" and r["photo_public"] == 1   # no central review
     offers = q(app, "SELECT o.*, u.username FROM offers o JOIN users u ON u.id=o.ngo_id WHERE report_id=?", r["id"])
     assert [(o["username"], o["status"]) for o in offers] == [("ngo1", "offered")]
 
@@ -247,9 +257,16 @@ def test_ngo_route_offer_decline_accept_campaign_donate_volunteer_resolve(app, c
 
 
 def test_no_eligible_ngo_opens_the_case_to_all(app, client):
-    code = code_from(submit(client, "plantation", "Plant trees along the road"))
+    code = code_from(submit(client, "hand_pump", "Village hand pump broken, no water for a week"))
+    r = report_row(app, code)
+    assert r["status"] == "reviewed" and r["pathway"] == "ngo"     # nobody matched: open for claims
+    assert q(app, "SELECT action FROM audit WHERE code=? ORDER BY id DESC LIMIT 1", code)[0][0] == "no_match"
+    # A pump repair needs a mechanic, so the fallback is the authority, not volunteers.
+    assert json.loads(r["analysis"])["pathway"]["fallback"] == "government"
+    # The reviewer path gives the same result for a report that needed checking.
+    code = code_from(submit(client, "plantation", "Plant trees"))
     post(login(app.test_client(), "rev"), f"/r/{code}/review", decision="approve", route="ngo")
-    assert report_row(app, code)["status"] == "reviewed"            # nobody matched: open for claims
+    assert report_row(app, code)["status"] == "reviewed"
     assert q(app, "SELECT action FROM audit WHERE code=? ORDER BY id DESC LIMIT 1", code)[0][0] == "no_match"
 
 
@@ -258,8 +275,12 @@ def test_government_route_never_creates_a_fundraiser(app, client):
     rev = login(app.test_client(), "rev")
     post(rev, f"/r/{code}/review", decision="approve", route="gov", cause="pipe", authority_name="City water agency")
     r = report_row(app, code)
-    assert r["status"] == "authority" and r["authority_name"] == "City water agency" and not r["authority_id"]
+    assert r["status"] == "reviewed" and r["authority_name"] == "City water agency" and not r["authority_id"]
+    assert not q(app, "SELECT 1 FROM audit WHERE code=? AND action='authority_submitted'", code)
     assert not q(app, "SELECT 1 FROM campaigns")
+    post(rev, f"/r/{code}/authority", channel="Pakistan Citizen Portal", reference="PCP-123456",
+         authority_name="City water agency", confirm="1")
+    assert report_row(app, code)["status"] == "authority"
     ngo = login(app.test_client(), "ngo1")
     assert post(ngo, f"/r/{code}/start").status_code == 403
     adm = login(app.test_client(), "adm")                          # records progress for an office with no account
@@ -281,7 +302,8 @@ def test_authority_account_gets_the_case(app, client):
 
 # ------------------------------------------------------------- social feed
 def test_feed_shows_only_reviewed_posts_and_reactions_work(app, client):
-    code = code_from(submit(client, "garbage", "Rubbish near the bus stop"))
+    code = code_from(submit(client, "garbage", "Rubbish near the bus stop, children got sick"))
+    assert report_row(app, code)["status"] == "analyzed"           # illness: a person checks it first
     assert code not in app.test_client().get("/").get_data(as_text=True)
     post(login(app.test_client(), "rev"), f"/r/{code}/review", decision="approve", route="open", photo_public="1")
     assert code in app.test_client().get("/").get_data(as_text=True)

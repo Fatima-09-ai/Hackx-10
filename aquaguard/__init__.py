@@ -92,6 +92,7 @@ def create_app(data_dir=None):
             "unseen": unseen, "CATEGORY_LIST": CATEGORIES, "GROUP_ICONS": GROUP_ICONS,
             "group_of": group_of, "initials": initials,
             "cat_icon": lambda c: CATEGORIES.get(c, {}).get("icon", "heart"),
+            "status_text": lambda r: status_text(lang, r),
         }
 
     @app.template_filter("day")
@@ -209,6 +210,15 @@ def hosting(app):
         app.config["SESSION_COOKIE_SECURE"] = True
     if os.environ.get("AQUAGUARD_FRESH_SESSIONS"):
         app.config["SESSION_COOKIE_NAME"] = "session_" + secrets.token_hex(4)
+
+
+def status_text(lang, r):
+    """Status label in the words of the case's pathway (e.g. a government case 'with the authority')."""
+    from .i18n import T
+    keys = r.keys() if hasattr(r, "keys") else []
+    pathway = r["pathway"] if "pathway" in keys else None
+    key = f"status.{pathway}.{r['status']}"
+    return translate(lang, key if pathway and key in T else f"status.{r['status']}")
 
 
 def initials(name):

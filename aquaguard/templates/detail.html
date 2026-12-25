@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, avatar, level_badge, status_badge, cat_chip, react_button, share_button with context %}
+{% import "_pathway.html" as pw with context %}
 {% block title %}{{ t('case.title', code=r.code) }} · {{ t('app.name') }}{% endblock %}
 {% block page_class %}page-wide{% endblock %}
 {% block body %}
@@ -20,13 +21,7 @@
   <p class="callout">{{ t('case.rejected_note') }}</p>
 {% endif %}
 
-{% if life_index >= 0 %}
-<ol class="lifecycle" aria-label="{{ t('case.progress') }}">
-  {% for s in life %}
-    <li class="{% if loop.index0 < life_index %}done{% elif loop.index0 == life_index %}current{% endif %}">{{ t('life.' + s) }}</li>
-  {% endfor %}
-</ol>
-{% endif %}
+{% if r.status not in ('rejected', 'merged') %}{{ pw.progress(stages, pathway) }}{% endif %}
 {% if r.reopened %}<p class="note">{{ t('case.reopened', n=r.reopened) }}</p>{% endif %}
 
 <div class="case-grid">
@@ -63,6 +58,55 @@
       </div>
       {% endif %}
     </section>
+
+    {% if show_ai %}{{ pw.recommendation(r, analysis, pathway, fallback, priv) }}{% endif %}
+
+    {% if can.organize or can.organize_signin %}
+    <section class="panel callout-panel" id="organize">
+      <h2>{{ t('organize.title') }}</h2>
+      <p>{{ t('organize.lead') }}</p>
+      {% if can.organize %}<a class="btn btn-primary" href="{{ url_for('main.organize', code=r.code) }}">{{ icon('users') }}<span>{{ t('organize.cta') }}</span></a>
+      {% else %}<a class="btn btn-outline" href="{{ url_for('main.login', next=request.path) }}">{{ t('organize.signin') }}</a>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if pathway == 'government' or (fallback == 'government' and r.status == 'reviewed') %}
+    <section class="panel" id="authority">
+      <h2>{{ icon('gov') }} {{ t('authority.title') }}</h2>
+      {% if r.authority_submitted_at %}
+        <p class="ok">{{ t('authority.submitted', name=r.authority_name, channel=r.authority_channel, date=r.authority_submitted_at[:10], ref=r.authority_ref or '-') }}</p>
+      {% elif r.status in ('new', 'analyzed', 'reviewed') %}
+        <p class="muted">{{ t('authority.not_yet') }}</p>
+      {% endif %}
+      {% if can.submit_authority %}
+      {% set auth_name = r.authority_name or (analysis.route.authority_name if analysis.route else '') or '' %}
+      <p class="hint">{{ t('authority.lead', name=auth_name or t('authority.name')) }}</p>
+      {% if can.pdf %}<div class="pdf-actions">
+        <a class="btn btn-quiet" href="{{ url_for('main.case_pdf', code=r.code) }}" target="_blank" rel="noopener">{{ icon('file') }}<span>{{ t('case.pdf_preview') }}</span></a>
+        <a class="btn btn-quiet" href="{{ url_for('main.case_pdf', code=r.code, download=1) }}" download="{{ r.code }}.pdf">{{ icon('download') }}<span>{{ t('case.pdf_download') }}</span></a>
+      </div>{% endif %}
+      <form method="post" action="{{ url_for('main.authority_submission', code=r.code) }}" class="form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>{{ t('authority.name') }}<input name="authority_name" maxlength="160" required value="{{ auth_name }}"></label>
+        <label>{{ t('authority.channel') }}
+          <select name="channel" required>{% for ch in channels %}<option value="{{ ch }}">{{ ch }}</option>{% endfor %}</select></label>
+        <div class="row">
+          <label>{{ t('authority.reference') }}<input name="reference" maxlength="80" required dir="ltr"></label>
+          <label>{{ t('authority.date') }}<input type="date" name="submitted_on" max="{{ today }}" value="{{ today }}"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="confirm" value="1" required> {{ t('authority.confirm') }}</label>
+        <button class="btn btn-primary">{{ t('authority.button') }}</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if gap is defined and campaign and campaign.status in ('live', 'closed') %}
+    <section class="panel">
+      <h2>{{ t('gap.title') }}</h2>
+      {{ pw.gap_table(gap) }}
+    </section>
+    {% endif %}
 
     {# ------------------------------------------------ AI workflow #}
     {% if agent %}
@@ -210,7 +254,8 @@
         </label>
         {% endif %}
         <fieldset>
-          <legend>Route {% if analysis and analysis.route %}<span class="ai-label">{{ icon('cpu') }}AI suggests {{ 'government' if sug_route == 'gov' else 'NGO' }}</span>{% endif %}</legend>
+          <legend>Pathway {% if analysis and analysis.route %}<span class="ai-label">{{ icon('cpu') }}AI suggests {{ {'gov': 'government-led', 'citizen': 'citizen-led'}.get(sug_route, 'NGO-led') }}</span>{% endif %}</legend>
+          <label class="check"><input type="radio" name="route" value="citizen" {% if sug_route == 'citizen' %}checked{% endif %}> <span><strong>Citizen-led</strong><br><span class="hint">The reporter can become the community organiser: volunteers and donated supplies, no money collected.</span></span></label>
           <label class="check"><input type="radio" name="route" value="ngo" {% if sug_route == 'ngo' %}checked{% endif %}> <span><strong>NGO, matched by the agent</strong><br><span class="hint">Ranks verified NGOs (expertise 40%, coverage 30%, availability 20%, performance 10%) and offers the case to the best match.</span></span></label>
           <label class="check"><input type="radio" name="route" value="gov" {% if sug_route == 'gov' %}checked{% endif %}> <span><strong>Government authority</strong><br><span class="hint">No public fundraiser: routine public services are the authority's job.</span></span></label>
           <label class="check"><input type="radio" name="route" value="open"> <span><strong>Open to all verified NGOs</strong><br><span class="hint">Any verified NGO can claim it (original flow).</span></span></label>
@@ -278,7 +323,9 @@
         <p>{{ icon('gov') }} {{ t('case.gov_route') }}</p>
         <dl class="facts"><dt>{{ t('case.authority') }}</dt><dd>{{ r.authority_name or '—' }}</dd>
         {% if r.spent is not none and r.spent %}<dt>{{ t('case.spent') }}</dt><dd dir="ltr">Rs {{ r.spent|rs }}</dd>{% endif %}</dl>
-      {% elif r.status in ('reviewed', 'matched') and not r.ngo_id %}
+      {% elif r.organizer_id %}
+        <p>{{ icon('users') }} {{ t('organize.organiser') }}: <strong>{{ organizer_name }}</strong></p>
+      {% elif r.status in ('reviewed', 'matched') and not r.ngo_id and pathway == 'ngo' %}
         <p>{{ t('case.waiting_ngo') if r.status == 'reviewed' else t('case.matching') }}</p>
         {% if can.claim %}
         <form method="post" action="{{ url_for('main.claim', code=r.code) }}" class="form staff">
@@ -358,7 +405,7 @@
         <h3>Submit the resolution</h3>
         {% if r.recheck_note %}<p class="warn">Sent back by reviewer: {{ r.recheck_note }}</p>{% endif %}
         <label>After photo<input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required></label>
-        <label>Money spent (Rs)<input name="spent" inputmode="numeric" {% if user.role == 'ngo' %}required{% endif %}></label>
+        {% if user.role != 'citizen' %}<label>Money spent (Rs)<input name="spent" inputmode="numeric" {% if user.role == 'ngo' %}required{% endif %}></label>{% endif %}
         {% if r.kind == 'quality' %}
         <p class="field-label">Retest readings (at least one)</p>
         <div class="row">
@@ -370,7 +417,13 @@
           <select name="retest_field_test">{% for f in ('none', 'bacteria', 'arsenic', 'fluoride') %}<option value="{{ f }}">{{ t('field.' + f) }}</option>{% endfor %}</select>
         </label>
         {% endif %}
+        {% if can.fix_direct %}
+        <p class="hint">Routine case with no money involved: your after photo resolves it. The community can reopen it at follow-up.</p>
+        <button class="btn btn-primary">Mark as resolved</button>
+        {% else %}
+        <p class="hint">A reviewer verifies this resolution independently (money, health or an authority's work is involved).</p>
         <button class="btn btn-primary">Submit for verification</button>
+        {% endif %}
       </form>
       {% endif %}
 
@@ -438,7 +491,7 @@
       <ol class="timeline">
         {% for e in timeline %}
           <li><span class="when">{{ e.at|day(true) }}</span>
-              {% if e.action in PUBLIC_ACTIONS %}{{ t('act.' + e.action) }}{% else %}{{ ACTIONS.get(e.action, e.action) }}{% endif %}
+              {% if e.action == 'approved' and e.actor == 'AquaGuard AI' %}{{ t('act.auto_approved') }}{% elif e.action in PUBLIC_ACTIONS %}{{ t('act.' + e.action) }}{% else %}{{ ACTIONS.get(e.action, e.action) }}{% endif %}
               {% if priv %}<span class="muted"> · {{ e.actor }}{% if e.detail %}: {{ e.detail }}{% endif %}</span>{% endif %}</li>
         {% endfor %}
       </ol>

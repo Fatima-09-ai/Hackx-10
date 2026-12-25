@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon with context %}
-{% from "_campaign_fields.html" import plan_fields with context %}
+{% from "_macros.html" import icon, cat_chip with context %}
+{% from "_campaign_fields.html" import plan_fields, supply_fields with context %}
 {% block title %}Edit {{ c.code }} · {{ t('app.name') }}{% endblock %}
 {% block page_class %}page-mid{% endblock %}
 {% block body %}
-<a class="back" href="{{ url_for('main.ngo_portal') }}#campaigns">{{ icon('back') }}NGO portal</a>
+<a class="back" href="{{ home }}">{{ icon('back') }}{{ 'My Impact' if citizen else 'NGO portal' }}</a>
 <header class="page-head">
   <div>
-    <p class="eyebrow">Campaign <span dir="ltr">{{ c.code }}</span>{% if c.report_id %} · from a matched case{% endif %}</p>
+    <p class="eyebrow">{{ 'Community campaign' if citizen else 'Campaign' }} <span dir="ltr">{{ c.code }}</span>{% if c.report_id %} · from a reported case{% endif %}</p>
     <h1>{{ c.headline }}</h1>
   </div>
   <span class="badge cstatus-{{ c.status }}">{{ c.status }}</span>
@@ -25,7 +25,28 @@
     {% endfor %}{% endfor %}
   </div>
   {% if draft.note %}<p class="warn">{{ draft.note }}</p>{% endif %}
-  <p class="hint">The draft uses only facts you and the reviewer provided: the verified problem, your plan, targets and timeline. Check every word before you submit.</p>
+  <p class="hint">The draft uses only the facts in this campaign: the reported problem, your plan, volunteers, supplies, targets and timeline. Check every word before you publish.</p>
+</section>
+
+{# Social-media-style preview of the post as it will appear in the feed. #}
+<section class="post post-preview" aria-label="Preview">
+  <p class="eyebrow">Preview</p>
+  <div class="post-media">
+    <div class="carousel">
+      {% for p in photos[:1] %}<div class="slide"><img src="{{ url_for('main.campaign_photo', code=c.code, index=0) }}" alt="Campaign photo"></div>
+      {% else %}<div class="slide slide-empty cat-bg-{{ group_of(c.category) }}">{{ icon(cat_icon(c.category)) }}</div>{% endfor %}
+    </div>
+    {{ cat_chip(c.category, 'chip-on-photo') }}
+    <div class="post-overlay"><h2 class="post-title">{{ c.headline }}</h2><p class="post-caption">{{ c.caption }}</p></div>
+  </div>
+  <div class="post-body">
+    <p class="post-sub">{{ icon('pin') }} {{ c.place }}{% if c.event_date %} · {{ icon('calendar') }} {{ c.event_date|eventday }}{% endif %}</p>
+    {% if c.volunteer_target %}<p>{{ icon('users') }} {{ c.volunteer_target }} volunteers</p>{% endif %}
+    {% if supplies %}<p>{{ icon('briefcase') }} {% for s in supplies %}{{ s.qty }} {{ s.item|lower }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% if not c.funding_target %}<p class="no-money">{{ t('campaign.no_money') }}</p>
+    {% else %}<p>{{ icon('coins') }} Rs {{ c.funding_target|rs }} (simulated donations through your verified payment channel)</p>{% endif %}
+  </div>
+  <p class="hint"><a href="{{ url_for('main.campaign', code=c.code) }}">Open the full campaign page preview</a></p>
 </section>
 
 {% if c.status == 'draft' %}
@@ -35,7 +56,7 @@
     <label>Headline (catchy, factual, up to 80 characters)<input name="headline" maxlength="80" value="{{ form.get('headline', c.headline) }}" required></label>
     <label>Caption<textarea name="caption" rows="4" maxlength="600" required>{{ form.get('caption', c.caption) }}</textarea></label>
     <label>Action plan<textarea name="plan" rows="3" maxlength="600" required>{{ form.get('plan', c.plan) }}</textarea></label>
-    <p class="field-label">Problem (from the verified report)</p>
+    <p class="field-label">Problem (from the report)</p>
     <p class="hint">{{ c.problem }}</p>
     <p class="field-label">Photos</p>
     <div class="photo-row">
@@ -48,14 +69,29 @@
   </section>
   {% set role_slots = {} %}
   {% for key, r_ in current_roles.items() %}{% set _ = role_slots.update({key: r_.row.slots}) %}{% endfor %}
-  {{ plan_fields(form, budget, timeline, role_slots, c, budget_lines, timeline_lines, roles_templates) }}
+  {% if citizen %}
+    {% set roles_shown = {} %}
+    {% for k, v in roles_templates.items() if not v.qualified_only %}{% set _ = roles_shown.update({k: v}) %}{% endfor %}
+  {% else %}{% set roles_shown = roles_templates %}{% endif %}
+  {{ supply_fields(form, supplies, supply_lines) }}
+  {{ plan_fields(form, budget, timeline, role_slots, c, budget_lines, timeline_lines, roles_shown, show_budget=not citizen) }}
+  {% if citizen %}<p class="hint">{{ t('campaign.donate_verified') }}</p>{% endif %}
+  {% if risk %}
+    <p class="warn">{{ icon('shield') }} A reviewer checks this campaign before it goes public: {{ risk|join(' ') }}</p>
+  {% else %}
+    <p class="ok">{{ icon('check') }} No money and no hazardous work: you can publish it yourself, no central approval needed.</p>
+  {% endif %}
   <div class="row-gap">
     <button class="btn btn-quiet" name="action" value="save">Save draft</button>
     <button class="btn btn-quiet" name="action" value="regenerate" formnovalidate>{{ icon('cpu') }}<span>Redraft with AI</span></button>
-    <button class="btn btn-primary" name="action" value="submit">Approve and submit for review</button>
+    {% if risk %}<button class="btn btn-primary" name="action" value="submit">Approve and submit for review</button>
+    {% else %}<button class="btn btn-primary" name="action" value="publish">Publish now</button>{% endif %}
   </div>
 </form>
 {% else %}
-  <p class="callout">This campaign is {{ c.status }}. <a href="{{ url_for('main.campaign', code=c.code) }}">Preview it</a>.</p>
+  <p class="callout">This campaign is {{ c.status }}. <a href="{{ url_for('main.campaign', code=c.code) }}">Open it</a>.</p>
+  {% if c.status == 'approved' %}
+  <form method="post" action="{{ url_for('main.campaign_publish', code=c.code) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary">Publish</button></form>
+  {% endif %}
 {% endif %}
 {% endblock %}

@@ -20,7 +20,7 @@ import traceback
 
 from flask import current_app
 
-from . import ai, matching, pdfgen, vision
+from . import ai, matching, pdfgen, resources, vision
 from .categories import AUTHORITIES, CATEGORIES
 from .db import connect, now
 from .security import log
@@ -171,24 +171,78 @@ def step_screen(con, r, _cid, state):
         reasons.append("Low AI confidence in the category.")
     data["review"] = {"required": True, "priority": bool(reasons), "reasons": reasons}
     _save_analysis(con, r, data)
-    summary = (f"Severity {r['level']} by the published rules; {len(dups)} possible duplicate(s); "
-               f"human review required{' (priority)' if reasons else ''}.")
+    summary = (f"Severity {r['level']} by the published rules; {len(dups)} possible duplicate(s)"
+               f"{'; flagged for attention' if reasons else ''}.")
     return summary, {"duplicates": dups, "review": data["review"]}, ai.LOCAL
+
+
+PATHWAY_ROUTE = {"citizen": "citizen", "ngo": "ngo", "government": "gov"}
+PATHWAY_LABEL = {"citizen": "Citizen-led", "ngo": "NGO-led", "government": "Government-led"}
+
+
+def stakeholders(r, pathway, ranking, authority_name):
+    """Who should be involved, by pathway (names come from real accounts or the authority list)."""
+    nearby = [x for x in ranking if x["eligible"]][:3]
+    out = []
+    if pathway == "citizen":
+        out.append({"who": "The reporting citizen, as community organiser", "role": "Leads the campaign"})
+        out.append({"who": "Volunteers from the area", "role": "Do the work"})
+        if r["category"] in ("garbage", "cleanup"):
+            out.append({"who": AUTHORITIES["waste"], "role": "Collects the filled bags"})
+        if r["category"] == "plantation":
+            out.append({"who": "Landowner or parks authority", "role": "Gives permission for the site"})
+        out += [{"who": n["org"], "role": f"Could support ({n['score']:.0f}/100 match)"} for n in nearby[:2]]
+    elif pathway == "ngo":
+        out += [{"who": n["org"], "role": f"Recommended NGO, match {n['score']:.0f}/100"} for n in nearby]
+        if not nearby:
+            out.append({"who": "No eligible verified NGO nearby", "role": "See the fallback below"})
+        if r["category"] in ("hand_pump", "contamination"):
+            out.append({"who": AUTHORITIES["phed"], "role": "Water testing and public health follow-up"})
+        out.append({"who": "The community", "role": "Volunteers, caretakers and feedback"})
+    else:
+        out.append({"who": authority_name, "role": "Responsible for the repair or service"})
+        out.append({"who": "Union council or local representative", "role": "Can escalate if there is no response"})
+        out.append({"who": "The reporting citizen", "role": "Submits the case and follows up"})
+    return out
 
 
 def step_route(con, r, _cid, state):
     data = _analysis(r)
     location = ai.nearest_city(r["lat"], r["lng"])
     route, authority, reasons = ai.suggest_route(r, location)
+    info = ai.classify_pathway(r, location, data)
+    pathway = info["pathway"]
+    category_authority = CATEGORIES.get(r["category"], CATEGORIES["water_leak"])["authority"]
+    authority = authority or (category_authority if pathway == "government" else None)
+    authority_name = AUTHORITIES.get(authority) if authority else None
+    ranking = matching.rank(con, r)
+    eligible = [x for x in ranking if x["eligible"]]
+    if pathway == "ngo" and not eligible:
+        info["fallback"] = "citizen" if info["citizen_safe"] else "government"
+        info["reasons"].append(
+            "No eligible verified NGO covers this place yet: " +
+            ("volunteers can safely organise it themselves." if info["citizen_safe"] else
+             f"recommend professional or government intervention ({AUTHORITIES[category_authority]})."))
     data["location"] = location
-    data["route"] = {"route": route, "authority": authority,
-                     "authority_name": AUTHORITIES.get(authority) if authority else None,
-                     "reasons": reasons,
-                     "volunteers": r["category"] in ("cleanup", "plantation", "garbage", "hand_pump")}
+    data["pathway"] = info
+    data["route"] = {"route": PATHWAY_ROUTE[pathway], "authority": authority, "authority_name": authority_name,
+                     "reasons": info["reasons"] + [x for x in reasons if x not in info["reasons"]],
+                     "volunteers": pathway == "citizen" or r["category"] in ("cleanup", "plantation", "hand_pump")}
+    data["ranking"] = ranking
+    data["resources"] = resources.estimate(r, pathway, awareness=info["awareness"])
+    data["stakeholders"] = stakeholders(r, pathway, ranking, authority_name or "Local authority")
+    data["solution"] = data.get("recommended_action") or ai.ACTIONS.get(r["category"], "")
+    required, why = ai.review_gate(r, data, info)
+    data["review"] = {"required": required, "priority": bool(data.get("review", {}).get("priority")) or required,
+                      "reasons": [w for _k, w in why], "kinds": sorted({k for k, _w in why}),
+                      "auto": not required}
     _save_analysis(con, r, data)
-    label = "government authority" if route == "gov" else "NGO"
-    summary = f"Suggested route: {label}." + (f" {AUTHORITIES[authority]}." if authority else "")
-    return summary, data["route"], ai.LOCAL
+    summary = (f"{PATHWAY_LABEL[pathway]} recommended ({info['engine']}). "
+               + (f"Suggested authority: {authority_name}. " if authority_name else "")
+               + (f"{len(eligible)} eligible NGO(s) nearby. " if pathway != "government" else "")
+               + ("Routine and low-risk: it moves on without central review." if not required else
+                  f"Human review needed ({', '.join(data['review']['kinds'])})."))
+    return summary, {"pathway": pathway, "review_required": required}, ai.LOCAL
 
 
 def step_pdf(con, r, _cid, state):
@@ -212,10 +266,34 @@ def step_pdf(con, r, _cid, state):
     return f"Case report PDF version {version} generated ({size_kb} KB).", {"file": name}, ai.LOCAL
 
 
+ROUTE_OF = {"citizen": "open", "ngo": "ngo", "government": "gov"}
+
+
 def finish_intake(con, report_id, _cid, state):
     r = _report(con, report_id)
-    if con.execute("UPDATE reports SET status='analyzed' WHERE id=? AND status='new'", (report_id,)).rowcount:
-        log("analyzed", r["code"], "AI analysis, screening, routing and PDF complete", actor=ACTOR, db=con)
+    if not con.execute("UPDATE reports SET status='analyzed' WHERE id=? AND status='new'", (report_id,)).rowcount:
+        return
+    log("analyzed", r["code"], "AI analysis, screening, routing and PDF complete", actor=ACTOR, db=con)
+    data = _analysis(r)
+    info = data.get("pathway") or {}
+    if (data.get("review") or {}).get("required", True) or not info.get("pathway"):
+        return                                     # a reviewer decides
+    if not state["app"].config.get("AUTO_APPROVE", True):
+        return                                     # seeding scripted history: people decide
+    # Routine, low-risk: no central approval. The pathway's own people take it from here.
+    pathway = info["pathway"]
+    authority = (data.get("route") or {}).get("authority_name")
+    con.execute("UPDATE reports SET status='reviewed', pathway=?, route=?, photo_public=?, authority_name=? "
+                "WHERE id=? AND status='analyzed'",
+                (pathway, ROUTE_OF[pathway], int(bool(r["photo"]) and r["faces"] == 0),
+                 authority if pathway == "government" else None, report_id))
+    log("approved", r["code"], f"Routine, low-risk ({PATHWAY_LABEL[pathway]}): no central review needed "
+        f"({ai.PATHWAY_ENGINE})", actor=ACTOR, db=con)
+    con.commit()                                   # the next phase opens its own connection
+    if pathway == "ngo":
+        start("match", report_id=report_id)
+    elif pathway == "government":
+        start("authority", report_id=report_id)
 
 
 # ---------------------------------------------------------------- match
@@ -278,25 +356,31 @@ def step_authority(con, r, _cid, state):
                 for x in areas):
             account = a
             break
-    con.execute("UPDATE reports SET status='authority', authority_name=?, authority_id=? "
-                "WHERE id=? AND status='reviewed'",
-                (account["org"] if account else name, account["id"] if account else None, r["id"]))
-    log("authority_assigned", r["code"], account["org"] if account else name, actor=ACTOR, db=con)
     if account:
-        return f"Assigned to {account['org']}, which has an AquaGuard account.", {"authority": account["org"]}, ai.LOCAL
-    return (f"Suggested authority: {name}. It has no AquaGuard account, so staff forward the case PDF "
-            f"and record progress.", {"authority": name}, ai.LOCAL)
+        # A real submission: the case lands in that office's AquaGuard work queue.
+        con.execute("UPDATE reports SET status='authority', authority_name=?, authority_id=?, "
+                    "authority_channel=?, authority_submitted_at=? WHERE id=? AND status='reviewed'",
+                    (account["org"], account["id"], "AquaGuard account (in-app)", now(), r["id"]))
+        log("authority_assigned", r["code"], account["org"], actor=ACTOR, db=con)
+        log("authority_submitted", r["code"], f"Delivered to {account['org']}'s AquaGuard work queue",
+            actor=ACTOR, db=con)
+        return f"Delivered to {account['org']}, which has an AquaGuard account.", {"authority": account["org"]}, ai.LOCAL
+    # No account: AquaGuard cannot submit it. It waits until a person submits it and records that.
+    con.execute("UPDATE reports SET authority_name=? WHERE id=? AND status='reviewed'", (name, r["id"]))
+    return (f"Suggested authority: {name}. It has no AquaGuard account, so the case is NOT submitted yet: "
+            f"the reporter or staff submit the case PDF and record the reference here.", {"authority": name}, ai.LOCAL)
 
 
 # ------------------------------------------------------------- campaign
 def step_campaign(con, _r, campaign_id, state):
-    c = con.execute("SELECT c.*, u.org FROM campaigns c JOIN users u ON u.id=c.ngo_id WHERE c.id=?",
-                    (campaign_id,)).fetchone()
+    c = con.execute("SELECT c.*, COALESCE(u.org, u.display_name, u.username) AS org FROM campaigns c "
+                    "JOIN users u ON u.id=c.ngo_id WHERE c.id=?", (campaign_id,)).fetchone()
     r = _report(con, c["report_id"]) if c["report_id"] else None
     facts = {
-        "ngo": c["org"], "category": c["category"], "place": c["place"],
+        "ngo": c["org"], "organizer_kind": c["organizer_kind"], "category": c["category"], "place": c["place"],
         "problem": c["problem"], "plan": c["plan"],
         "funding_target": c["funding_target"], "volunteer_target": c["volunteer_target"],
+        "supplies": [{"item": s["item"], "qty": s["qty"]} for s in json.loads(c["supplies"] or "[]")],
         "event_date": c["event_date"], "timeline": json.loads(c["timeline"] or "[]"),
         "verified_by_reviewer": bool(r and r["status"] not in ("new", "analyzed")),
         "reporters": r["reporters"] if r else None,

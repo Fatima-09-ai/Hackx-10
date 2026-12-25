@@ -8,6 +8,7 @@ path is exercised by every test run.
 import os
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
 from flask import current_app, g
 
@@ -328,7 +329,82 @@ def _migrate_v2(con):
         con.executescript("PRAGMA foreign_keys=ON;")
 
 
-MIGRATIONS = {2: _migrate_v2}
+# ---------------------------------------------------------------- version 3
+# Decentralised resolution: each case gets a pathway (citizen-, NGO- or government-led),
+# citizens can organise campaigns, campaigns list supplies, and people pledge supplies.
+# Only new columns and a new table: existing rows are untouched.
+V3_COLUMNS = (
+    ("reports", "pathway TEXT"),                                  # citizen | ngo | government
+    ("reports", "organizer_id INTEGER REFERENCES users(id)"),     # citizen community organiser
+    ("reports", "authority_channel TEXT"),                        # how the case was submitted
+    ("reports", "authority_ref TEXT"),                            # complaint / reference number
+    ("reports", "authority_submitted_at TEXT"),
+    ("reports", "authority_submitted_by INTEGER REFERENCES users(id)"),
+    ("campaigns", "organizer_kind TEXT NOT NULL DEFAULT 'ngo'"),  # ngo | citizen
+    ("campaigns", "supplies TEXT NOT NULL DEFAULT '[]'"),         # [{"item", "qty", "unit", "have"}]
+    ("campaigns", "resources_met_at TEXT"),
+)
+
+NEW_TABLES_V3 = """
+CREATE TABLE IF NOT EXISTS supply_pledges(
+  id INTEGER PRIMARY KEY,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  item TEXT NOT NULL,
+  qty INTEGER NOT NULL CHECK(qty > 0),
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pledged' CHECK(status IN ('pledged','received','cancelled')),
+  created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS supply_pledges_campaign ON supply_pledges(campaign_id);
+CREATE INDEX IF NOT EXISTS reports_pathway ON reports(pathway)
+"""
+
+
+def _migrate_v3(con):
+    con.execute("BEGIN")
+    try:
+        for table, column in V3_COLUMNS:
+            name = column.split()[0]
+            have = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        for statement in NEW_TABLES_V3.split(";"):
+            if statement.strip():
+                con.execute(statement)
+        # Existing cases keep their meaning: the confirmed route becomes the pathway.
+        con.execute("UPDATE reports SET pathway = CASE route WHEN 'gov' THEN 'government' "
+                    "WHEN 'ngo' THEN 'ngo' WHEN 'open' THEN 'ngo' END WHERE pathway IS NULL AND route IS NOT NULL")
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version','3')")
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+
+
+def backup(path, version):
+    """Copy the database (consistently, with SQLite's backup API) before a schema change.
+    Returns the backup path, or None for a database with no data yet."""
+    src = sqlite3.connect(path)
+    try:
+        tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        rows = sum(src.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "reports")
+                   if t in tables)
+        if not rows:
+            return None
+        folder = Path(path).parent / "backups"
+        folder.mkdir(exist_ok=True)
+        out = folder / f"aquaguard-v{version}-before-upgrade-{datetime.now():%Y%m%d-%H%M%S}.db"
+        dst = sqlite3.connect(out)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+        return out
+    finally:
+        src.close()
+
+
+MIGRATIONS = {2: _migrate_v2, 3: _migrate_v3}
 SCHEMA_VERSION = max(MIGRATIONS)
 
 DEFAULTS = {"followup_days": "30", "reopen_votes": "3"}
@@ -360,6 +436,8 @@ def init_db(path):
         for key, value in DEFAULTS.items():
             con.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)", (key, value))
         version = schema_version(con)
+        if version < SCHEMA_VERSION:
+            backup(path, version)
         for target in sorted(MIGRATIONS):
             if version < target:
                 MIGRATIONS[target](con)

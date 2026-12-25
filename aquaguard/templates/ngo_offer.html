@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, level_badge, cat_chip with context %}
-{% from "_campaign_fields.html" import plan_fields with context %}
+{% from "_campaign_fields.html" import plan_fields, supply_fields with context %}
 {% block title %}Offer {{ r.code }} · {{ t('app.name') }}{% endblock %}
 {% block page_class %}page-mid{% endblock %}
 {% block body %}
@@ -32,8 +32,14 @@
     <label class="check"><input type="checkbox" name="confirm" value="1" required {% if form.get('confirm') %}checked{% endif %}> We have checked the report (and visited or contacted the community where possible) and confirm the problem is real.</label>
     <label>Action plan<textarea name="plan" rows="3" maxlength="600" required placeholder="What you will do, with whom, and how you will show the result">{{ form.get('plan', '') }}</textarea></label>
   </section>
-  {{ plan_fields(form, [], [], {}, {}, budget_lines, timeline_lines, roles) }}
-  <p class="hint">After you accept, the agent drafts a campaign from these facts only. You edit and approve it, then a reviewer or admin approves it before it is published. With no funding target and no volunteers, the case goes straight to "in progress".</p>
+  <section class="panel">
+    <h2>Confirm the resources needed</h2>
+    <p class="hint"><span class="ai-label">{{ icon('cpu') }}{{ est.engine or 'Rule-based estimate' }}</span> The fields below start from the AI estimate. Change anything that does not match your inspection.</p>
+    {% if est.experts %}<p><strong>{{ t('pathway.experts') }}:</strong> {{ est.experts|join(', ') }}</p>{% endif %}
+  </section>
+  {{ supply_fields(form, est.supplies or [], supply_lines) }}
+  {{ plan_fields(form, est.funding.lines if est.needs_money else [], [], est.roles or {}, {}, budget_lines, timeline_lines, roles, est=est) }}
+  <p class="hint">After you accept, the agent drafts a campaign from these facts only. You edit and approve it. Campaigns that ask for money or include hazardous work are checked by a reviewer before they are published; others you publish yourself. With no funding, volunteers or supplies, the case goes straight to "in progress".</p>
   <button class="btn btn-primary btn-block">Accept and draft the campaign</button>
 </form>
 {% endif %}

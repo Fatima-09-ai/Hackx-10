@@ -1,0 +1,8 @@
+# Runtime packages for the Vercel backend. The photo model (scikit-learn, joblib) is left out:
+# it is untrained, and the app runs without it.
+flask>=3.0
+pillow>=10.0
+numpy>=1.26
+opencv-python-headless>=4.9,<5
+fpdf2>=2.7
+anthropic>=0.40

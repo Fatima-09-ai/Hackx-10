@@ -10,6 +10,7 @@
     }
   ],
   "rewrites": [
-    { "source": "/:path*", "destination": "https://aquaguard-pakistan-api.onrender.com/:path*" }
+    { "source": "/", "destination": "https://aquaguard-pakistan-api.vercel.app/" },
+    { "source": "/:path*", "destination": "https://aquaguard-pakistan-api.vercel.app/:path*" }
   ]
 }

@@ -67,6 +67,65 @@
     });
   }
 
+  /* ---- photo uploads: shrink only photos that would not fit the host's request limit ----
+     Online hosts accept small requests (Vercel: 4.5 MB). Shrinking re-encodes a photo, which
+     drops its date and GPS (clues for reviewers), so photos that already fit go untouched. */
+  var uploadLimit = parseInt(document.body.getAttribute("data-upload-limit"), 10) || 0;
+  var shrinking = typeof WeakMap === "function" ? new WeakMap() : null;   // form -> job
+  var SIDE = 1600;   // the server keeps at most this many pixels per side anyway
+
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var scale = Math.min(1, SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob(function (blob) {
+          resolve(blob ? new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file);
+        }, "image/jpeg", 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+
+  document.addEventListener("change", function (e) {
+    var input = e.target;
+    if (input.type !== "file" || !input.form || !input.files || !input.files.length) return;
+    if (input.getAttribute("data-shrunk")) { input.removeAttribute("data-shrunk"); return; }
+    if (!uploadLimit || !shrinking || typeof DataTransfer !== "function") return;
+    var files = Array.prototype.slice.call(input.files);
+    var budget = uploadLimit * 0.8 / files.length;   // leave room for the other fields
+    if (!files.some(function (f) { return f.size > budget; })) return;
+    var form = input.form;
+    var job = Promise.all(files.map(function (f) { return f.size > budget ? shrink(f) : f; }))
+      .then(function (out) {
+        var dt = new DataTransfer();
+        out.forEach(function (f) { dt.items.add(f); });
+        input.files = dt.files;
+        input.setAttribute("data-shrunk", "1");      // the change below is ours: skip it here
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }).catch(function () {}).then(function () { shrinking.delete(form); });
+    shrinking.set(form, job);
+  }, true);
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    var job = shrinking && shrinking.get(form);
+    if (!job) return;
+    e.preventDefault();                 // wait for the smaller photos, then send as clicked
+    e.stopImmediatePropagation();
+    var submitter = e.submitter || null;
+    job.then(function () {
+      if (form.requestSubmit) form.requestSubmit(submitter); else form.submit();
+    });
+  }, true);
+
   /* ---- explore map: cases and campaigns ---- */
   var dash = document.getElementById("map");
   if (dash) {

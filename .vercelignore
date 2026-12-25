@@ -1,7 +1,8 @@
-# Vercel only serves aquaguard/static; everything else runs on Render (render.yaml).
+# Vercel only serves aquaguard/static; the backend is deployed separately (deploy_vercel.py).
 # Allow-list, so the database, secret key and demo passwords in instance/ never upload.
-*
-!vercel.json
-!aquaguard
-aquaguard/*
-!aquaguard/static
+# Patterns are anchored (/...): a bare * would also match every file name inside static/.
+/*
+!/vercel.json
+!/aquaguard
+/aquaguard/*
+!/aquaguard/static

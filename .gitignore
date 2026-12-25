@@ -21,3 +21,4 @@ credentials*.json
 secrets.*
 dist/
 .vercel/
+build/

@@ -21,7 +21,7 @@ from . import agent, ai, pdfgen, risk, vision
 from .categories import AUTHORITIES, CATEGORIES
 from .db import get_db, now, setting
 from .i18n import LANGS, translate
-from .security import (ACTIONS, PUBLIC_ACTIONS, is_staff, is_verified_ngo,
+from .security import (ACTIONS, PUBLIC_ACTIONS, account_key, is_staff, is_verified_ngo,
                        limiter, log, need, voter_id)
 
 bp = Blueprint("main", __name__)
@@ -637,6 +637,7 @@ def start_session(user):
         session["lang"] = lang
     session.permanent = True
     session["uid"] = user["id"]
+    session["acct"] = account_key(user)
 
 
 @bp.route("/signup", methods=["GET", "POST"])

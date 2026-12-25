@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}" data-upload-limit="{{ config.MAX_CONTENT_LENGTH }}">
 {% include "_icons.html" %}
 <a class="skip" href="#main">{{ t('nav.skip') }}</a>
 

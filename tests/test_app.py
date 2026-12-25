@@ -332,3 +332,41 @@ def test_hosting_settings_behind_two_proxies(tmp_path, monkeypatch):
 def test_hosting_settings_are_off_by_default(app):
     assert not app.config.get("SESSION_COOKIE_SECURE")
     assert app.config["SESSION_COOKIE_NAME"] == "session"
+
+
+def test_public_host_and_inline_agent_settings(tmp_path, monkeypatch):
+    from aquaguard import create_app
+    monkeypatch.setenv("AQUAGUARD_PUBLIC_HOST", "aquaguard.example")
+    monkeypatch.setenv("AQUAGUARD_AGENT_SYNC", "1")
+    app = create_app(tmp_path)
+    assert app.config["AGENT_SYNC"]
+    # A frontend forwards here under the backend's own host name; links still use the public one.
+    resp = app.test_client().get("/lang/ur", base_url="https://backend.example",
+                                 headers={"Referer": "https://aquaguard.example/explore"})
+    assert resp.headers["Location"] == "https://aquaguard.example/explore"
+
+
+def test_sign_in_cookie_only_opens_its_own_account(app):
+    client = login(app.test_client(), "rev")
+    assert client.get("/work").status_code == 200
+    with app.app_context():
+        other = get_db().execute("SELECT id FROM users WHERE username='adm'").fetchone()["id"]
+    # Same signed cookie, but the id now points at someone else (as after a data reset).
+    with client.session_transaction() as s:
+        s["uid"] = other
+    assert client.get("/admin").status_code == 302      # signed out, sent to sign in
+    with client.session_transaction() as s:
+        assert "uid" not in s
+
+
+def test_upload_limit_setting_reaches_server_and_page(tmp_path, monkeypatch):
+    from aquaguard import create_app
+    monkeypatch.setenv("AQUAGUARD_MAX_UPLOAD_MB", "4.5")
+    app = create_app(tmp_path)
+    assert app.config["MAX_CONTENT_LENGTH"] == int(4.5 * 1024 * 1024)
+    client = app.test_client()
+    # The page tells app.js the limit, so browsers shrink only photos that would not fit.
+    assert f'data-upload-limit="{int(4.5 * 1024 * 1024)}"' in client.get("/track").get_data(as_text=True)
+    resp = client.post("/api/suggest", data={"csrf": "x", "photo": (io.BytesIO(b"0" * 5_000_000), "big.jpg")},
+                       content_type="multipart/form-data")
+    assert resp.status_code == 413 and b"4.5 MB" in resp.data

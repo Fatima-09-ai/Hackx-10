@@ -64,7 +64,8 @@ def create_app(data_dir=None):
         # PDFs are shown by the browser's own viewer: the page policy below is for HTML only.
         if resp.mimetype != "application/pdf":
             resp.headers["Content-Security-Policy"] = (
-                "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
+                # blob: is the photo the visitor just picked (preview, shrinking before upload).
+                "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; "
                 "script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
                 "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -160,9 +161,10 @@ def create_app(data_dir=None):
     @app.errorhandler(413)
     @app.errorhandler(429)
     def problem(err):
+        limit = app.config["MAX_CONTENT_LENGTH"] / (1024 * 1024)
         words = {403: "Your account does not have access to this page.",
                  404: "That page was not found.",
-                 413: "That file is too large. The limit is 16 MB per upload."}
+                 413: f"That file is too large. The limit is {limit:g} MB per upload."}
         return render_template("error.html", message=words.get(err.code, err.description)), err.code
 
     from .views import bp
@@ -177,12 +179,32 @@ def hosting(app):
                              limits see each visitor's address and links use the public host
     AQUAGUARD_SECURE_COOKIES send the sign-in cookie over HTTPS only
     AQUAGUARD_FRESH_SESSIONS the host restores the demo data on every restart: sign everyone
-                             out too, so an old cookie can't land on a reused account id
+                             out on restart too
+    AQUAGUARD_PUBLIC_HOST    the address visitors use (e.g. a Vercel frontend that forwards
+                             here), for links and same-site checks
+    AQUAGUARD_AGENT_SYNC     run the AI workflow inside the request: serverless hosts stop
+                             background threads once the response is sent
+    AQUAGUARD_MAX_UPLOAD_MB  largest request the host accepts (Vercel: 4.5). Browsers shrink
+                             big photos to fit before uploading (app.js)
     """
+    max_mb = os.environ.get("AQUAGUARD_MAX_UPLOAD_MB")
+    if max_mb:
+        app.config["MAX_CONTENT_LENGTH"] = int(float(max_mb) * 1024 * 1024)
     hops = int(os.environ.get("AQUAGUARD_PROXY_HOPS") or 0)
     if hops:
         from werkzeug.middleware.proxy_fix import ProxyFix
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=1, x_host=1)
+    public = os.environ.get("AQUAGUARD_PUBLIC_HOST")
+    if public:
+        inner = app.wsgi_app
+
+        def as_public(environ, start_response):
+            environ.update(HTTP_HOST=public, SERVER_NAME=public, SERVER_PORT="443")
+            environ["wsgi.url_scheme"] = "https"
+            return inner(environ, start_response)
+        app.wsgi_app = as_public
+    if os.environ.get("AQUAGUARD_AGENT_SYNC"):
+        app.config["AGENT_SYNC"] = True
     if os.environ.get("AQUAGUARD_SECURE_COOKIES"):
         app.config["SESSION_COOKIE_SECURE"] = True
     if os.environ.get("AQUAGUARD_FRESH_SESSIONS"):

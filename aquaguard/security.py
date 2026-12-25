@@ -83,12 +83,20 @@ def limiter():
 
 
 # ---------------------------------------------------------------- users
+def account_key(user):
+    """Ties a sign-in cookie to one account, not just its id. Online demos can reset their data
+    or run several copies, so an id can be reused by someone else; the password hash is not."""
+    key = current_app.config["SECRET_KEY"].encode()
+    return hmac.new(key, user["pw"].encode(), hashlib.sha256).hexdigest()[:32]
+
+
 def load_user():
     g.user = None
     uid = session.get("uid")
     if uid:
         g.user = get_db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        if g.user is None:
+        if g.user is None or not hmac.compare_digest(session.get("acct", ""), account_key(g.user)):
+            g.user = None
             session.clear()
 
 

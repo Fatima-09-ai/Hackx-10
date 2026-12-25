@@ -1,0 +1,25 @@
+# Backend: the Flask app on Render's free plan. The Vercel site (vercel.json) forwards to it.
+# Free instances sleep after 15 idle minutes and restart from the build, so the demo data
+# seeded at build time comes back fresh on every restart; new reports and accounts are lost.
+services:
+  - type: web
+    name: aquaguard-pakistan-api
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt && python seed.py
+    startCommand: gunicorn run:app --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /track
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: AQUAGUARD_PROXY_HOPS      # Vercel, then Render's own proxy
+        value: "2"
+      - key: AQUAGUARD_SECURE_COOKIES
+        value: "1"
+      - key: AQUAGUARD_FRESH_SESSIONS
+        value: "1"
+      - key: AQUAGUARD_DEMO_PASSWORD   # one password for every demo account; Render asks for it
+        sync: false
+      - key: ANTHROPIC_API_KEY         # optional: leave empty to use the local AI engine
+        sync: false

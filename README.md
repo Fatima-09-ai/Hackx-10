@@ -84,6 +84,32 @@ Use two browser windows (one private) so you can be the public in one and staff 
    volunteer monitoring, NGO verification, PDFs, and the tamper-evident audit log.
 10. Switch to **اردو** or **سنڌي**: the whole public app turns right-to-left.
 
+## Put it online (Vercel + Render)
+
+The app is split across two hosts:
+
+- **Backend, Render** (`render.yaml`): the Flask app with gunicorn, on the free plan. The build
+  installs the requirements and seeds the demo data.
+- **Frontend, Vercel** (`vercel.json`): serves `aquaguard/static` (CSS, JS, fonts, map files, demo
+  photos) from Vercel's CDN and forwards every other request to the Render backend. Visitors use the
+  Vercel address; sign-in, forms and uploads work as they do locally. `.vercelignore` uploads only
+  the static folder, so the database and keys never reach Vercel.
+
+Steps:
+
+1. On Render choose **New > Blueprint**, pick this repository, and enter a demo password
+   (`AQUAGUARD_DEMO_PASSWORD`, used by every demo account) and optionally `ANTHROPIC_API_KEY`.
+2. If Render's address is not `https://aquaguard-pakistan-api.onrender.com`, put the real one in
+   the `rewrites` destination in `vercel.json`.
+3. From this folder: `npx vercel login`, then `npx vercel deploy --prod`.
+
+Online settings, all off unless set: `AQUAGUARD_PROXY_HOPS` (proxies in front, 2 for Vercel +
+Render), `AQUAGUARD_SECURE_COOKIES`, `AQUAGUARD_FRESH_SESSIONS` and `AQUAGUARD_DEMO_PASSWORD`.
+
+Free-plan limits: the backend sleeps after 15 idle minutes (the first visit then waits about a
+minute), and every restart brings back the seeded demo data, so new reports, accounts and photos
+are lost and everyone is signed out. A paid Render instance with a disk keeps data.
+
 ## The AI and how to turn on Claude
 
 By default everything runs locally and offline: a keyword classifier (English, Roman Urdu, Urdu)
@@ -118,10 +144,11 @@ returned" votes after the follow-up period still reopen a verified case.
 
     python -m pytest -q
 
-74 tests cover the original rules, privacy, security and workflow, plus the database upgrade
+78 tests cover the original rules, privacy, security and workflow, plus the database upgrade
 keeping every row, the agent steps and PDF, smart routing, the matching formula, the full NGO and
 government lifecycles, campaign approval, donation validation and idempotency, volunteer
-overbooking and qualified-only roles, the feed and reactions, sign-up, and the Claude fallbacks.
+overbooking and qualified-only roles, the feed and reactions, sign-up, the Claude fallbacks, and
+the online settings behind proxies.
 
 ## Files
 
@@ -165,5 +192,5 @@ filtered). The best a source can get is "No flag, lab test still needed".
   The case PDF prints Urdu or Sindhi descriptions as a note pointing to the case page.
 - Offers have no time limit yet; an admin can reassign by changing the NGO's availability.
 - Follow-up votes are one per browser; rate limits are in memory and reset on restart.
-- It runs on your own computer only. Going online needs HTTPS, a production server, a background
-  job queue instead of threads, and a security review.
+- The online demo (above) is for showing the prototype with fictional data. Real use still needs
+  a persistent database, a background job queue instead of threads, and a security review.

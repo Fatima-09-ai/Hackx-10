@@ -47,6 +47,7 @@ def create_app(data_dir=None):
         # Run the AI workflow inline instead of in a background thread (tests).
         AGENT_SYNC=False,
     )
+    hosting(app)
     dbm.init_db(app.config["DB_PATH"])
     app.extensions["aquaguard_limiter"] = security.Limiter()
     app.teardown_appcontext(dbm.close_db)
@@ -167,6 +168,25 @@ def create_app(data_dir=None):
     from .views import bp
     app.register_blueprint(bp)
     return app
+
+
+def hosting(app):
+    """Settings for running online. All are off unless their environment variable is set.
+
+    AQUAGUARD_PROXY_HOPS     how many proxies sit in front (Vercel + Render = 2), so rate
+                             limits see each visitor's address and links use the public host
+    AQUAGUARD_SECURE_COOKIES send the sign-in cookie over HTTPS only
+    AQUAGUARD_FRESH_SESSIONS the host restores the demo data on every restart: sign everyone
+                             out too, so an old cookie can't land on a reused account id
+    """
+    hops = int(os.environ.get("AQUAGUARD_PROXY_HOPS") or 0)
+    if hops:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=1, x_host=1)
+    if os.environ.get("AQUAGUARD_SECURE_COOKIES"):
+        app.config["SESSION_COOKIE_SECURE"] = True
+    if os.environ.get("AQUAGUARD_FRESH_SESSIONS"):
+        app.config["SESSION_COOKIE_NAME"] = "session_" + secrets.token_hex(4)
 
 
 def initials(name):

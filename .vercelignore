@@ -1,0 +1,7 @@
+# Vercel only serves aquaguard/static; everything else runs on Render (render.yaml).
+# Allow-list, so the database, secret key and demo passwords in instance/ never upload.
+*
+!vercel.json
+!aquaguard
+aquaguard/*
+!aquaguard/static

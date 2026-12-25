@@ -303,3 +303,32 @@ def test_admin_can_verify_ngo_and_create_account(app):
         db = get_db()
         assert db.execute("SELECT verified_at FROM users WHERE id=?", (uid,)).fetchone()[0]
         assert db.execute("SELECT 1 FROM users WHERE username='rev2'").fetchone()
+
+
+def test_hosting_settings_behind_two_proxies(tmp_path, monkeypatch):
+    from aquaguard import create_app
+    monkeypatch.setenv("AQUAGUARD_PROXY_HOPS", "2")
+    monkeypatch.setenv("AQUAGUARD_SECURE_COOKIES", "1")
+    monkeypatch.setenv("AQUAGUARD_FRESH_SESSIONS", "1")
+    app = create_app(tmp_path / "a")
+    assert app.config["SESSION_COOKIE_SECURE"]
+    # A restart gets a new cookie name, so cookies from before the data reset are ignored.
+    assert app.config["SESSION_COOKIE_NAME"] != create_app(tmp_path / "b").config["SESSION_COOKIE_NAME"]
+
+    client = app.test_client()
+    proxied = {"X-Forwarded-For": "203.0.113.5, 198.51.100.7", "X-Forwarded-Proto": "https",
+               "X-Forwarded-Host": "aquaguard.example"}
+    # Links and redirects use the public host the visitor typed, not the backend's.
+    resp = client.get("/lang/ur", headers={**proxied, "Referer": "https://aquaguard.example/explore"})
+    assert resp.headers["Location"] == "https://aquaguard.example/explore"
+    # Rate limits count the visitor's address, not the proxy's.
+    client.get("/track", headers=proxied)
+    with client.session_transaction() as s:
+        token = s["csrf"]
+    client.post("/login", data={"username": "nobody", "password": "x", "csrf": token}, headers=proxied)
+    assert app.extensions["aquaguard_limiter"].count(("login-ip", "203.0.113.5"), 300) == 1
+
+
+def test_hosting_settings_are_off_by_default(app):
+    assert not app.config.get("SESSION_COOKIE_SECURE")
+    assert app.config["SESSION_COOKIE_NAME"] == "session"

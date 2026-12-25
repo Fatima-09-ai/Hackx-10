@@ -7,3 +7,4 @@ opencv-python-headless>=4.9,<5   # 4.x still ships the face detector files
 fpdf2>=2.7                       # case report PDFs
 anthropic>=0.40                  # optional: Claude analysis when ANTHROPIC_API_KEY is set
 pytest>=8.0
+gunicorn>=22.0                   # production server on Linux hosts (Render)

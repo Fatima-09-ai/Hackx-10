@@ -102,7 +102,8 @@ class Seeder:
         existing = self.uid(username)
         if existing:
             return existing
-        pw = secrets.token_urlsafe(9)
+        # Online demos set one shared password so it survives the host's restarts.
+        pw = (keep_password and os.environ.get("AQUAGUARD_DEMO_PASSWORD")) or secrets.token_urlsafe(9)
         if keep_password:
             self.passwords[username] = pw
         cur = self.db.execute("INSERT INTO users(username, pw, role, org, display_name, city, created) "
@@ -636,7 +637,11 @@ def main():
         db.commit()
 
     out = DATA / "demo_accounts.txt"
-    if seeder.passwords:
+    if seeder.passwords and os.environ.get("AQUAGUARD_DEMO_PASSWORD"):
+        # Keep the shared password out of build logs.
+        print("\nNew demo accounts (password: the AQUAGUARD_DEMO_PASSWORD value):")
+        print("\n".join("  " + u for u in seeder.passwords))
+    elif seeder.passwords:
         lines = [f"{u:<14} {p}" for u, p in seeder.passwords.items()]
         header = "" if out.exists() else "AquaGuard demo accounts (made-up data)\n\n"
         with out.open("a", encoding="utf-8") as fh:

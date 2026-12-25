@@ -19,3 +19,5 @@ node_modules/
 *.pem
 credentials*.json
 secrets.*
+dist/
+.vercel/

@@ -10,7 +10,7 @@
     }
   ],
   "rewrites": [
-    { "source": "/", "destination": "https://aquaguard-pakistan-api.vercel.app/" },
-    { "source": "/:path*", "destination": "https://aquaguard-pakistan-api.vercel.app/:path*" }
+    { "source": "/", "destination": "https://daku1765.pythonanywhere.com/" },
+    { "source": "/:path*", "destination": "https://daku1765.pythonanywhere.com/:path*" }
   ]
 }

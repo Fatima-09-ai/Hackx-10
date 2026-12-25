@@ -21,7 +21,9 @@ SETTINGS = {
     "AQUAGUARD_SQLITE_JOURNAL": "DELETE",    # the disk is a network disk: no WAL
     "AQUAGUARD_SECURE_COOKIES": "1",
     "AQUAGUARD_PUBLIC_HOST": "aquaguard-pakistan.vercel.app",   # the Vercel frontend
-    "AQUAGUARD_MAX_UPLOAD_MB": "4.5",        # Vercel's request size limit
+    # Vercel's proxy forwards bigger requests (5 MB tested), but phones on slow links upload a
+    # shrunk copy far faster. Photos over the limit lose their date/GPS clues for reviewers.
+    "AQUAGUARD_MAX_UPLOAD_MB": "4.5",
 }
 for key, value in SETTINGS.items():
     os.environ.setdefault(key, value)

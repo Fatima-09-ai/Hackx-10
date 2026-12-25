@@ -60,10 +60,12 @@ def create_app(data_dir=None):
 
     @app.after_request
     def headers(resp):
-        resp.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
-            "script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
-            "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        # PDFs are shown by the browser's own viewer: the page policy below is for HTML only.
+        if resp.mimetype != "application/pdf":
+            resp.headers["Content-Security-Policy"] = (
+                "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
+                "script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
+                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         resp.headers["X-Content-Type-Options"] = "nosniff"
         # OpenStreetMap asks for the site origin as referrer when serving tiles.
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

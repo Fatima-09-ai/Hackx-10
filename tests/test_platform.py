@@ -337,3 +337,45 @@ def test_claude_campaign_text_with_invented_numbers_is_rejected(monkeypatch):
 def test_claude_text_never_calls_water_safe():
     assert ai._without_safe_claims("The water looks clear. It is safe to drink. Test it.") == \
         "The water looks clear. Test it."
+
+
+# ------------------------------------------------------------- case PDF
+def test_reporter_and_staff_can_preview_and_download_the_case_pdf(app, client):
+    add_user(app, "rina")
+    reporter = login(app.test_client(), "rina")
+    code = code_from(submit(reporter, "drainage", "Blocked drain overflowing into the street"))
+    page = reporter.get(f"/r/{code}").get_data(as_text=True)
+    assert f'href="/pdf/{code}" target="_blank"' in page and "Preview PDF" in page
+    assert f'href="/pdf/{code}?download=1" download="{code}.pdf"' in page and "Download PDF" in page
+
+    preview = reporter.get(f"/pdf/{code}")
+    assert preview.status_code == 200 and preview.mimetype == "application/pdf"
+    assert preview.data.startswith(b"%PDF-") and b"%%EOF" in preview.data[-1024:]
+    assert preview.headers["Content-Disposition"].startswith("inline")
+    assert "Content-Security-Policy" not in preview.headers         # the browser's PDF viewer can open it
+    download = reporter.get(f"/pdf/{code}?download=1")
+    assert download.headers["Content-Disposition"] == f"attachment; filename={code}.pdf"
+    assert download.data == preview.data
+
+    assert login(app.test_client(), "rev").get(f"/pdf/{code}?download=1").status_code == 200
+    add_user(app, "someone_else")
+    assert login(app.test_client(), "someone_else").get(f"/pdf/{code}").status_code == 403
+    assert app.test_client().get(f"/pdf/{code}").status_code == 404
+    public = app.test_client().get(f"/r/{code}").get_data(as_text=True)
+    assert "Preview PDF" not in public and "authorised staff" in public
+
+
+def test_pdf_step_is_failed_not_done_when_the_file_is_not_a_valid_pdf(app, client, monkeypatch):
+    from aquaguard import pdfgen
+
+    def broken(report, analysis, ranking, photo_path, out_dir, version, extra=None):
+        name = f"{report['code']}-v{version}.pdf"
+        (out_dir / name).write_bytes(b"not a pdf")
+        return name
+    monkeypatch.setattr(pdfgen, "build", broken)
+    code = code_from(submit(client, "garbage", "Rubbish"))
+    r = report_row(app, code)
+    steps = dict(q(app, "SELECT step, status FROM agent_steps WHERE report_id=?", r["id"]))
+    assert steps["pdf"] == "failed" and r["pdf"] is None and r["status"] == "new"
+    assert not (app.config["DATA_DIR"] / "reports" / f"{code}-v1.pdf").exists()
+    assert "Preview PDF" not in login(app.test_client(), "rev").get(f"/r/{code}").get_data(as_text=True)

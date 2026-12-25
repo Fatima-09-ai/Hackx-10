@@ -81,6 +81,16 @@
             <span><strong>{{ t('agent.' + s.step) }} · <span class="muted">{{ t('agent.s_' + s.status) }}</span></strong>
               {% if priv and s.summary %}<small>{{ s.summary }}</small>{% endif %}</span>
           </div>
+          {% if s.id == pdf_step_id %}
+            {% if can.pdf %}
+            <div class="pdf-actions" id="case-pdf">
+              <a class="btn btn-primary" href="{{ url_for('main.case_pdf', code=r.code) }}" target="_blank" rel="noopener">{{ icon('file') }}<span>{{ t('case.pdf_preview') }}</span></a>
+              <a class="btn btn-outline" href="{{ url_for('main.case_pdf', code=r.code, download=1) }}" download="{{ r.code }}.pdf">{{ icon('download') }}<span>{{ t('case.pdf_download') }}</span></a>
+            </div>
+            {% else %}
+            <p class="hint pdf-actions">{{ t('case.pdf_who') }}{% if not user %} <a href="{{ url_for('main.login', next=request.path) }}">{{ t('nav.signin') }}</a>{% endif %}</p>
+            {% endif %}
+          {% endif %}
           {% endfor %}
         {% endfor %}
       </div>

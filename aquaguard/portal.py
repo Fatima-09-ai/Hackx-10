@@ -6,12 +6,12 @@ from datetime import date
 from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.security import generate_password_hash
 
-from . import agent
+from . import agent, pdfgen
 from .categories import CAMPAIGN_CATEGORIES, CATEGORIES, VOLUNTEER_ROLES
 from .db import ROLES, get_db, now, setting
 from .security import ACTIONS, broken_at, is_staff, is_verified_ngo, log, need
 from .social import CAMPAIGN_SQL, pct, roles_for
-from .views import (PAKISTAN, USERNAME, FormError, bp, get_report, move, number, privileged, save_photo,
+from .views import (PAKISTAN, USERNAME, FormError, bp, can_get_pdf, get_report, move, number, save_photo,
                     text, unique_code)
 
 BUDGET_LINES = 6
@@ -532,13 +532,17 @@ def campaign_review(code):
 # ------------------------------------------------------------------ PDFs
 @bp.get("/pdf/<code>")
 def case_pdf(code):
+    """The case PDF: inline for Preview, or ?download=1 to save it as <case id>.pdf.
+    Open to the signed-in reporter, staff, and the NGO or authority on the case."""
     r = get_report(code)
-    if not g.get("user") or not privileged(r):
+    if not g.get("user") or not can_get_pdf(r):
         abort(403 if g.get("user") else 404)
-    if not r["pdf"] or not (current_app.config["DATA_DIR"] / "reports" / r["pdf"]).exists():
+    folder = current_app.config["DATA_DIR"] / "reports"
+    if not r["pdf"] or not pdfgen.is_valid_pdf(folder / r["pdf"]):
         abort(404, "The case PDF has not been generated yet. Reload in a moment.")
-    return send_from_directory(current_app.config["DATA_DIR"] / "reports", r["pdf"],
-                               mimetype="application/pdf", as_attachment=False, max_age=0)
+    return send_from_directory(folder, r["pdf"], mimetype="application/pdf",
+                               as_attachment=request.args.get("download") == "1",
+                               download_name=f"{r['code']}.pdf", max_age=0)
 
 
 # --------------------------------------------------------------- admin

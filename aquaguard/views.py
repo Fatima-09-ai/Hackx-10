@@ -17,7 +17,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
 from PIL import Image
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import agent, ai, risk, vision
+from . import agent, ai, pdfgen, risk, vision
 from .categories import AUTHORITIES, CATEGORIES
 from .db import get_db, now, setting
 from .i18n import LANGS, translate
@@ -156,6 +156,19 @@ def privileged(r):
     """Staff, the assigned NGO or authority, and an NGO with a live offer see exact
     locations, private photos and the full AI analysis."""
     return is_staff() or responsible(r) or bool(offered_to_me(r))
+
+
+def is_reporter(r):
+    """The signed-in person who submitted this report."""
+    return bool(g.get("user") and r["user_id"] and r["user_id"] == g.user["id"])
+
+
+def can_get_pdf(r):
+    return privileged(r) or is_reporter(r)
+
+
+def pdf_ready(r):
+    return bool(r["pdf"]) and pdfgen.is_valid_pdf(current_app.config["DATA_DIR"] / "reports" / r["pdf"])
 
 
 def spot(r):
@@ -470,6 +483,9 @@ def detail(code):
                                          (r["merged_into"],)).fetchone()["code"]
     data["agent"] = agent.steps_for(db, report_id=r["id"])
     data["agent_running"] = any(s["status"] in ("pending", "running") for _, ss in data["agent"] for s in ss)
+    # The Preview / Download buttons sit under the most recent completed PDF step.
+    done_pdf = [s["id"] for _, ss in data["agent"] for s in ss if s["step"] == "pdf" and s["status"] == "done"]
+    data["pdf_step_id"] = done_pdf[-1] if done_pdf else None
     data["offers"] = db.execute("SELECT o.*, u.org FROM offers o JOIN users u ON u.id=o.ngo_id "
                                 "WHERE o.report_id=? ORDER BY o.id", (r["id"],)).fetchall() if priv else []
     data["my_offer"] = offered_to_me(r)
@@ -494,7 +510,7 @@ def detail(code):
         "fix": r["status"] == "assigned" and (responsible(r) or admin_for_authority),
         "recheck": role == "reviewer" and r["status"] == "fixed",
         "vote": data["followup"]["open"],
-        "pdf": bool(r["pdf"]) and priv,
+        "pdf": pdf_ready(r) and can_get_pdf(r),
         "pledge": r["status"] == "assigned" and bool(r["ngo_id"]) and not campaign,
     }
     data["counts"] = counts_for("report", [r["id"]]).get(r["id"], {})

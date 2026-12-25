@@ -663,3 +663,7 @@ a.tile:hover { border-color: var(--green-200); box-shadow: var(--shadow); color:
 .flip { transform: scaleX(-1); }
 html[dir="rtl"] .flip { transform: none; }
 html[dir="rtl"] .back .i { transform: scaleX(-1); }
+.pdf-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0.15rem 0 0.6rem 2.15rem; }
+html[dir="rtl"] .pdf-actions { margin: 0.15rem 2.15rem 0.6rem 0; }
+.pdf-actions .btn { min-height: 46px; }
+p.pdf-actions { display: block; }

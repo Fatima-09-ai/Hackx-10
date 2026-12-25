@@ -202,8 +202,14 @@ def step_pdf(con, r, _cid, state):
     out_dir = state["app"].config["DATA_DIR"] / "reports"
     name = pdfgen.build(r, data, data.get("ranking"), _photo_path(state, r["photo_pub"]), out_dir, version,
                         extra={"route": r["route"], "authority": r["authority_name"]})
+    path = out_dir / name
+    # Only report success for a complete, readable PDF; otherwise the step is marked failed.
+    if not pdfgen.is_valid_pdf(path):
+        path.unlink(missing_ok=True)
+        raise RuntimeError("the generated file is not a valid PDF")
     con.execute("UPDATE reports SET pdf=? WHERE id=?", (name, r["id"]))
-    return f"Case report PDF version {version} generated.", {"file": name}, ai.LOCAL
+    size_kb = max(1, round(path.stat().st_size / 1024))
+    return f"Case report PDF version {version} generated ({size_kb} KB).", {"file": name}, ai.LOCAL
 
 
 def finish_intake(con, report_id, _cid, state):

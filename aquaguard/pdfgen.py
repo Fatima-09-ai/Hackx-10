@@ -97,6 +97,23 @@ class CasePDF(FPDF):
             self.multi_cell(0, 5.5, clean(value), new_x="LMARGIN", new_y="NEXT")
 
 
+def is_valid_pdf(path):
+    """True when the file exists, is not trivially small, starts with the PDF header and
+    ends with the PDF end-of-file marker (what a complete fpdf2 write produces)."""
+    try:
+        path = Path(path)
+        size = path.stat().st_size
+        if size < 500:
+            return False
+        with path.open("rb") as fh:
+            head = fh.read(5)
+            fh.seek(max(0, size - 1024))
+            tail = fh.read()
+        return head == b"%PDF-" and b"%%EOF" in tail
+    except OSError:
+        return False
+
+
 def build(report, analysis, ranking, photo_path, out_dir, version, extra=None):
     """Write the PDF and return its file name. extra: {"route", "authority", "offer"}."""
     extra = extra or {}
